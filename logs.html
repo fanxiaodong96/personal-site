@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="开发日志：做游戏过程中遇到的具体问题、解决办法和踩过的坑。">
+  <meta name="author" content="fanxiaodong96">
+  <link rel="stylesheet" href="style.css">
+  <title>开发日志 · fanxiaodong96</title>
+</head>
+<body>
+  <header class="wrap">
+    <nav aria-label="主导航">
+      <a class="brand" href="index.html">我的小站</a>
+      <ul>
+        <li><a href="index.html">首页</a></li>
+        <li><a href="logs.html" aria-current="page">开发日志</a></li>
+        <li><a href="index.html#about">关于我</a></li>
+        <li><a href="index.html#work">正在做的事</a></li>
+        <li><a href="index.html#contact">联系</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main class="wrap page">
+    <div class="eyebrow">开发日志 · <a class="who" href="https://github.com/fanxiaodong96" rel="me noopener" target="_blank">fanxiaodong96</a></div>
+    <h1>做过的和踩过的</h1>
+    <p class="lead">这里按时间倒序记录具体的事：碰到什么问题、怎么解决的、下次要注意什么。写完一条就往上加一条。</p>
+
+    <section aria-label="日志列表">
+      <ul class="logs">
+        <li>
+          <article class="log">
+            <time datetime="2026-12-16">2026 年 12 月 16 日</time>
+            <h2>把这个网站发布上线</h2>
+            <p>从一个空的 HTML 文件开始，走完一整条发布链：写页面 → <code>git add</code> 进暂存区 → <code>git commit</code> 存入历史 → <code>git push</code> 同步到 GitHub → Pages 读取 <code>main</code> 根目录挂到公开网址。</p>
+            <p>关键认知：本地提交和公开之间隔着一道 push。提交错了可以就地改写，一旦推送给别人，修改就变成了「重写历史」，代价完全不同。</p>
+          </article>
+        </li>
+        <li>
+          <article class="log">
+            <time datetime="2026-12-16">2026 年 12 月 16 日</time>
+            <h2>公开之前先查提交记录里的邮箱</h2>
+            <p>Git 的每条提交都带作者邮箱，仓库公开后任何人都能读到。这次把身份换成 GitHub 提供的 noreply 地址，再重放提交改写作者，最后清掉 reflog 和悬空对象，让本地副本也不留旧地址。</p>
+            <p>踩到的坑：在网页上手动上传文件时，GitHub 会自动用账号的默认邮箱填作者。所以「网页上传」也是一条会泄露邮箱的路径，不只是命令行。</p>
+          </article>
+        </li>
+        <li>
+          <article class="log">
+            <time datetime="2026-12-16">2026 年 12 月 16 日</time>
+            <h2>内嵌样式改成共享样式表</h2>
+            <p>原本 CSS 写在 HTML 里，只有一个页面时无所谓；有了第二个页面，同样的样式就得复制两份，改颜色时必然漏改一处。于是抽成 <code>style.css</code>，两个页面各自用 <code>&lt;link&gt;</code> 引入。</p>
+            <p>附带的好处：样式表会被浏览器缓存，第二个页面打开时不用再下载一遍 CSS。</p>
+          </article>
+        </li>
+      </ul>
+
+      <p class="note"><strong>关于这里的记录：</strong>目前每条日志的正文就直接写在列表里。等某条长到需要单独展开，再拆成独立页面并在这里只留标题和摘要——那时才会用到「一页一篇」的结构。</p>
+    </section>
+  </main>
+
+  <footer class="wrap">© 2026 <a class="who" href="https://github.com/fanxiaodong96" rel="me noopener" target="_blank">fanxiaodong96</a> · 用 HTML 和 CSS 手工制作</footer>
+</body>
+</html>
