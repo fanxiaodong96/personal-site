@@ -5,70 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="一个做游戏的人的小站：记录项目开发过程、学到的方法，以及踩过的坑。">
   <meta name="author" content="fanxiaodong96">
+  <link rel="stylesheet" href="style.css">
   <title>做游戏的一些记录 · fanxiaodong96</title>
-  <style>
-    :root {
-      color-scheme: light;
-      --ink: #17253b;
-      --muted: #5b6b82;
-      --accent: #365fcb;
-      --paper: #f4f7fc;
-      --card: #fff;
-      --line: #e2e9f3;
-    }
-    * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
-    body {
-      margin: 0;
-      color: var(--ink);
-      background: var(--paper);
-      font: 16px/1.7 system-ui, -apple-system, "Segoe UI", sans-serif;
-    }
-    .wrap { width: min(900px, calc(100% - 40px)); margin: 0 auto; }
-    header { padding: 22px 0; }
-    nav { display: flex; justify-content: space-between; align-items: center; gap: 20px; }
-    .brand { color: var(--ink); font-weight: 750; text-decoration: none; }
-    nav ul { display: flex; gap: 22px; margin: 0; padding: 0; list-style: none; }
-    nav a { color: var(--muted); text-decoration: none; }
-    nav a:hover, nav a:focus-visible { color: var(--accent); }
-    .hero { padding: 76px 0 70px; }
-    .eyebrow { color: var(--accent); font-size: .85rem; font-weight: 700; letter-spacing: .08em; }
-    .who {
-      color: inherit;
-      text-decoration: underline;
-      text-decoration-thickness: 1px;
-      text-underline-offset: 3px;
-      text-decoration-color: currentColor;
-    }
-    .who:hover, .who:focus-visible { color: var(--accent); text-decoration-color: currentColor; }
-    h1 { max-width: 680px; margin: 12px 0; font-size: clamp(2.3rem, 7vw, 4.2rem); line-height: 1.12; letter-spacing: -.04em; }
-    .lead { max-width: 650px; color: var(--muted); font-size: 1.15rem; }
-    .button { display: inline-block; margin-top: 14px; padding: 10px 18px; border-radius: 9px; color: white; background: var(--accent); font-weight: 650; text-decoration: none; }
-    .button:hover { filter: brightness(.92); }
-    section { padding: 24px 0 42px; scroll-margin-top: 24px; }
-    h2 { margin: 0 0 18px; font-size: 1.65rem; }
-    .card { padding: 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
-    .card p { margin: 0; color: var(--muted); }
-    .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-    .card h3 { margin: 0 0 8px; font-size: 1.1rem; }
-    .tag { display: inline-block; margin-top: 15px; padding: 3px 10px; border-radius: 99px; color: var(--accent); background: #edf1ff; font-size: .85rem; }
-    footer { padding: 28px 0 40px; border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem; }
-    @media (max-width: 600px) {
-      .wrap { width: min(100% - 32px, 900px); }
-      header { padding: 16px 0; }
-      nav { align-items: flex-start; flex-direction: column; gap: 8px; }
-      nav ul { gap: 16px; font-size: .95rem; }
-      .hero { padding: 52px 0 44px; }
-      .cards { grid-template-columns: 1fr; }
-      .card { padding: 20px; }
-    }
-  </style>
 </head>
 <body>
   <header class="wrap">
     <nav aria-label="主导航">
-      <a class="brand" href="#top">我的小站</a>
+      <a class="brand" href="index.html">我的小站</a>
       <ul>
+        <li><a href="index.html" aria-current="page">首页</a></li>
+        <li><a href="logs.html">开发日志</a></li>
         <li><a href="#about">关于我</a></li>
         <li><a href="#work">正在做的事</a></li>
         <li><a href="#contact">联系</a></li>
@@ -81,7 +27,7 @@
       <div class="eyebrow">开发日志 · <a class="who" href="https://github.com/fanxiaodong96" rel="me noopener" target="_blank">fanxiaodong96</a></div>
       <h1 id="intro-title">我在这里记录做游戏的过程。</h1>
       <p class="lead">我负责一个小团队的项目协调，也动手做内容。习惯把想法拆成一步步能完成的小事，做完就记下来。</p>
-      <a class="button" href="#about">看看我是怎么做的</a>
+      <a class="button" href="logs.html">看开发日志</a>
     </section>
 
     <section id="about">
@@ -102,7 +48,7 @@
         <article class="card">
           <h3>把过程写出来</h3>
           <p>边做边记录：怎么定优先级、怎么小团队配合、哪些做法实际管用。之后会整理成日志。</p>
-          <span class="tag">持续更新</span>
+          <a class="tag" href="logs.html">已有几条 →</a>
         </article>
       </div>
     </section>
