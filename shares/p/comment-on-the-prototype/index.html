@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="fanxiaodong.org">
+  <meta property="og:title" content="我把原型玩了一把">
+  <meta property="og:description" content="篮球经理网页原型的第一次外部试玩：体能打折设计让输球变得自找，这个反馈值一条日志。">
+  <meta property="og:url" content="https://fanxiaodong.org/shares/p/comment-on-the-prototype/">
+  <meta name="twitter:card" content="summary">
+  <title>我把原型玩了一把 · fanxiaodong.org</title>
+  <link rel="stylesheet" href="../../../style.css">
+</head>
+<body>
+  <header class="wrap">
+    <nav aria-label="主导航">
+      <a class="brand" href="../../../index.html">我的小站</a>
+      <ul>
+        <li><a href="../../../index.html">首页</a></li>
+        <li><a href="../../../game/">篮球经理</a></li>
+        <li><a href="../../../english/">英语实践</a></li>
+        <li><a href="../../" aria-current="page">发布</a></li>
+        <li><a href="../../../logs.html">开发日志</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main class="wrap page article">
+    <p class="crumb"><a href="../../">发布</a> · 文字</p>
+    <time datetime="2026-12-18">2026 年 12 月 18 日</time>
+    <h1>我把原型玩了一把</h1>
+
+    <p>框架搭完当天，我先当了一次最挑剔的玩家。十周打下来，三个感受值得记：</p>
+
+    <p><strong>体能打折是全场最好的设计。</strong>主力连赢三场后体能掉到 60 以下，战力系数肉眼可见地塌——那一刻的纠结是真的：换替补怕输，用主力怕崩。经营感的来源确认了：不是数字多，是每个数字都有代价。</p>
+
+    <p><strong>考察新秀的钱花得犹豫。</strong>30 到 60 万的投入换一個实际评分浮动的盲盒，赌赢感有，但目前的收益曲线不够陡——捡到 70+ 的苗子应该明显更强，否则「赌」的心跳感不足。这条要改进数值表再验。</p>
+
+    <p><strong>第十周的战绩是 6 胜 4 负。</strong>不好不坏，说明难度曲线在中位。但全程没有哪一场让我手心出汗，这是原型阶段最值得警惕的信号：<strong>循环成立，张力不足</strong>。下一步加转会市场和赛季排名，就是为了制造「这场输了季后赛席位就没了」的压力。</p>
+
+    <p class="hint">数值都在 <code>game/data/clubs.json</code>，改完刷新即验。这正是网页原型存在的意义：让「好玩吗」这个问题有地方被快速回答。</p>
+
+    <div class="sharebox">
+      <strong>把这条发到别的平台</strong>
+      <div class="share" id="share"></div>
+      <p class="hint" id="absurl"></p>
+    </div>
+
+    <section class="card comments" id="comments" aria-labelledby="cm-title">
+      <h2 id="cm-title">评论 <span class="hint" data-count></span></h2>
+      <ul data-list class="clist"></ul>
+      <form>
+        <label class="field">
+          <span>名字（只当署名，不当身份）</span>
+          <input name="name" maxlength="40" placeholder="昵称，可不填">
+        </label>
+        <label class="field">
+          <span>评论（500 字内；别带链接和联系方式）</span>
+          <textarea name="text" maxlength="500" rows="3" required placeholder="玩过经营游戏的都说两句：体能那个纠结真不真？"></textarea>
+        </label>
+        <button class="button" type="submit">发表评论</button>
+        <span class="hint" data-status aria-live="polite"></span>
+      </form>
+    </section>
+
+    <p class="crumb"><a href="../../">← 回到发布列表</a> · <a href="../../../game/">项目介绍</a> · <a href="../../../game/proto/">可玩原型</a></p>
+  </main>
+
+  <footer class="wrap">© 2026 <a class="who" href="https://github.com/fanxiaodong96" rel="me noopener" target="_blank">fanxiaodong96</a> · 用 HTML 和 CSS 手工制作</footer>
+
+  <script src="../share.js"></script>
+  <script src="../../comments.js"></script>
+</body>
+</html>

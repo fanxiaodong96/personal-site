@@ -37,6 +37,13 @@ export default {
       if (url.pathname.startsWith("/jobs/") && request.method === "GET") {
         return await getJob(url.pathname.split("/")[2], env, cors);
       }
+      // 评论区（契约见 README 第 6 节）：正文静态，评论存 KV，两条线互不依赖
+      if (url.pathname === "/comments" && request.method === "GET") {
+        return await getComments(url.searchParams.get("post"), env, cors);
+      }
+      if (url.pathname === "/comments" && request.method === "POST") {
+        return await postComment(request, env, cors);
+      }
       if (url.pathname === "/health") {
         return json({ ok: true, providers: { stt: env.STT_PROVIDER, review: env.LLM_MODEL } }, 200, cors);
       }
@@ -284,6 +291,83 @@ function normalizeGuidance(g) {
       : [],
     practice: Array.isArray(g && g.practice) ? g.practice.map((x) => str(x, 200)).slice(0, 6) : [],
   };
+}
+
+/* ------------------------------------------------------------------ 评论区 */
+
+const COMMENT_MAX = 200;            // 单帖上限，超出淘汰最早的
+const NO_STORE = { "Cache-Control": "no-store" }; // 刚发的评论刷新就该在
+
+async function getComments(slug, env, cors) {
+  if (!slug || !/^[a-z0-9-]{1,80}$/.test(slug)) {
+    return json({ error: { code: "bad_comment", message: "帖子标识不合法", retryable: false } }, 400, { ...cors, ...NO_STORE });
+  }
+  const list = await readComments(env, slug);
+  return json({ post: slug, count: list.length, comments: list }, 200, { ...cors, ...NO_STORE });
+}
+
+async function postComment(request, env, cors) {
+  let body;
+  try {
+    body = await request.json();
+  } catch (e) {
+    return json({ error: { code: "bad_comment", message: "请提交 JSON（application/json）", retryable: false } }, 400, cors);
+  }
+
+  const slug = typeof body.post === "string" ? body.post : "";
+  if (!/^[a-z0-9-]{1,80}$/.test(slug)) {
+    return json({ error: { code: "bad_comment", message: "帖子标识不合法", retryable: false } }, 400, cors);
+  }
+
+  // 长度：name 只当署名，text 限 500 字 —— 长评去发帖，不在评论区
+  const name = sanitize(str(body.name, 40).trim() || "匿名");
+  const text = sanitize(str(body.text, 500).trim());
+  if (!text) {
+    return json({ error: { code: "bad_comment", message: "评论内容是空的", retryable: false } }, 400, cors);
+  }
+
+  // 基础过滤：联系方式和链接堆砌。不是审核替代品，是给刷广告墙添堵的第一道。
+  if (/[<>]|(https?:\/\/|www\.)|(\S+@\S+)|(\d{9,})|(微信|QQ群|加我|代练|兼职|博彩)/i.test(text)) {
+    return json(
+      { error: { code: "filtered", message: "评论里不能带链接、联系方式或成串数字。说人话就好。", retryable: false } },
+      400,
+      cors
+    );
+  }
+
+  // 限额：公开评论区第一天就要有，不然会被当广告墙刷
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  const quotaKey = `cq:${ip}:${today()}`;
+  const used = Number((await env.JOBS_KV.get(quotaKey)) || 0);
+  if (used >= Number(env.DAILY_PER_IP_COMMENTS || 30)) {
+    return json({ error: { code: "rate_limited", message: "今天评论次数用完了，明天请早", retryable: true } }, 429, cors);
+  }
+
+  const list = await readComments(env, slug);
+  const item = { id: "c_" + crypto.randomUUID().replace(/-/g, "").slice(0, 8), name, text, at: new Date().toISOString() };
+  list.push(item);
+  if (list.length > COMMENT_MAX) list.splice(0, list.length - COMMENT_MAX); // 淘汰最早的
+
+  await env.JOBS_KV.put(`comments:${slug}`, JSON.stringify(list), { expirationTtl: 60 * 60 * 24 * 365 });
+  await env.JOBS_KV.put(quotaKey, String(used + 1), { expirationTtl: 86400 * 2 });
+
+  return json({ id: item.id, at: item.at }, 201, cors);
+}
+
+async function readComments(env, slug) {
+  const raw = await env.JOBS_KV.get(`comments:${slug}`);
+  if (!raw) return [];
+  try {
+    const list = JSON.parse(raw);
+    return Array.isArray(list) ? list : [];
+  } catch (e) {
+    return []; // 脏数据当没有，不让它炸掉整个读路径
+  }
+}
+
+/** 剥尖括号：后端这道是兜底，前端还有一层 textContent。两道都不信任对方。 */
+function sanitize(s) {
+  return s.replace(/[<>]/g, "").slice(0, 500);
 }
 
 /* ------------------------------------------------------------------ 存储与工具 */

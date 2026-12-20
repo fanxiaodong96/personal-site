@@ -22,14 +22,15 @@
   </header>
 
   <main class="wrap page">
-    <div class="eyebrow">功能三 · 纯静态实现</div>
+    <div class="eyebrow">功能三 · 正文静态 + 评论动态</div>
     <h1>发布与分享</h1>
-    <p class="lead">照片、文字、视频。每条都有独立地址，可以直接发到别的平台，对方会显示成带标题和摘要的卡片。</p>
+    <p class="lead">照片、文字、视频。每条都有独立地址，发到别的平台会显示成卡片；朋友可以在评论区留言。</p>
 
     <div class="notice">
-      <strong>这一页的内容靠 <code>posts.json</code> 渲染，但每条帖子本身是静态文件。</strong>
-      分工是有原因的：分享平台抓预览时基本不执行 JavaScript，所以能被分享的那个 URL 必须把标题、摘要、封面写死在自己的 HTML 里。
-      列表页只是索引。原理见 <a href="../docs/ARCHITECTURE.md">架构文档</a>第三节。
+      <strong>这一页是混合结构。</strong>
+      正文每条一个静态文件（分享爬虫不执行 JS，所以 og 标签必须写死在 HTML 里）；
+      评论是朋友产生的内容，存在后端 KV——两条线互不依赖：
+      评论服务挂了，帖子照样能看、能分享。原理见 <a href="../docs/ARCHITECTURE.md">架构文档</a>第三节。
     </div>
 
     <p class="hint" id="count" aria-live="polite"></p>
@@ -39,13 +40,14 @@
       <h2 id="how-title">怎么发一条新的</h2>
       <ol class="steps">
         <li>在 <code>shares/posts.json</code> 的 <code>posts</code> 数组开头加一条（<code>slug / type / date / title / summary / href</code>）</li>
-        <li>建 <code>shares/p/&lt;slug&gt;/index.html</code>，照现有帖子抄结构，把 <code>og:</code> 标签换成这条自己的</li>
+        <li>建 <code>shares/p/&lt;slug&gt;/index.html</code>，照现有帖子抄结构（含评论区那块），把 <code>og:</code> 标签换成这条自己的</li>
         <li>照片或视频放进 <code>shares/p/&lt;slug&gt;/</code> 同目录，<code>og:image</code> 写<strong>绝对地址</strong></li>
         <li><code>git add</code> → <code>commit</code> → <code>push</code>，等 Pages 重建</li>
       </ol>
       <p class="hint">
-        现在只有我本人能发：内容就是仓库里的文件，发布等于提交。将来若要别人也能发，就需要账号、对象存储和审核，
-        那是另一个量级的东西，见架构文档第八节的演进顺序。
+        正文只有我本人能发：内容就是仓库里的文件，发布等于提交。
+        评论对所有人开放但有门槛：每 IP 每天 30 条、基础过滤、人工删——公开评论区第一天就要有这些，不然会被当广告墙刷。
+        将来若要别人也能发正文，就需要账号与审核，见架构文档第八节。
       </p>
     </section>
   </main>

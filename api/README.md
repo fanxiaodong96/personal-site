@@ -167,3 +167,57 @@ npx wrangler dev                  # 起在 http://localhost:8787
 
 前端把 `english/app.js` 顶部的 `API_BASE` 改成 `http://localhost:8787` 即可联调。
 `english/index.html` 里已经留了这个开关，**并且默认指向生产地址**——别忘了提交前改回来。
+
+---
+
+## 6. 评论区（发布功能配套）
+
+正文是静态文件，评论是用户内容存 KV——两条线分开：评论服务挂了，帖子照样能看、能分享。
+
+### 拉取评论
+
+```
+GET /comments?post=<slug>
+```
+
+**响应 `200 OK`**
+
+```json
+{
+  "post": "comment-on-the-prototype",
+  "count": 2,
+  "comments": [
+    { "id": "c_8f2k", "name": "小林", "text": "体能那个设计真坑，我输了才看懂。", "at": "2026-12-18T12:03:00Z" }
+  ]
+}
+```
+
+- 按时间正序（评论区惯例：老在上）
+- 没有评论的帖子返回**空数组，不是 404**——「没人评论」和「帖子不存在」对前端是同一件事：都渲染空列表
+- 单帖上限 200 条，超出淘汰最早的
+
+### 发表评论
+
+```
+POST /comments
+Content-Type: application/json
+
+{ "post": "comment-on-the-prototype", "name": "小林", "text": "玩得挺上瘾。" }
+```
+
+**响应 `201 Created`**：`{ "id": "c_8f2k", "at": "…" }`
+
+**错误**
+
+| 状态码 | `error.code` | 场景 |
+|---|---|---|
+| `400` | `bad_comment` | 缺字段／超长（name ≤ 40，text ≤ 500） |
+| `400` | `filtered` | 命中基础过滤（联系方式、链接堆砌）——提示语要让人知道改什么 |
+| `429` | `rate_limited` | 每 IP 每天 30 条 |
+
+### 设计约定
+
+- **没有账号体系**：名字手填，只当署名不当身份。朋友小圈子的妥协，公开推广前需重做
+- **删除靠人工**：站长用 `wrangler kv` 直改；量小不做后台，上后台是过度建设
+- **防 XSS 两层**：后端剥尖括号；前端一律 `textContent` 渲染，永不 `innerHTML` 拼用户输入
+- 评论 `Cache-Control: no-store`：刚发的刷新就该在

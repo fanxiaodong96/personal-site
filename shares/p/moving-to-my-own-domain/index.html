@@ -75,11 +75,29 @@
       <p class="hint" id="absurl"></p>
     </div>
 
+    <section class="card comments" id="comments" aria-labelledby="cm-title">
+      <h2 id="cm-title">评论 <span class="hint" data-count></span></h2>
+      <ul data-list class="clist"></ul>
+      <form>
+        <label class="field">
+          <span>名字（只当署名，不当身份）</span>
+          <input name="name" maxlength="40" placeholder="昵称，可不填">
+        </label>
+        <label class="field">
+          <span>评论（500 字内；别带链接和联系方式）</span>
+          <textarea name="text" maxlength="500" rows="3" required placeholder="对这件事有同感或不同意见，都说两句。"></textarea>
+        </label>
+        <button class="button" type="submit">发表评论</button>
+        <span class="hint" data-status aria-live="polite"></span>
+      </form>
+    </section>
+
     <p class="crumb"><a href="../../">← 回到发布列表</a></p>
   </main>
 
   <footer class="wrap">© 2026 <a class="who" href="https://github.com/fanxiaodong96" rel="me noopener" target="_blank">fanxiaodong96</a> · 用 HTML 和 CSS 手工制作</footer>
 
   <script src="../share.js"></script>
+  <script src="../../comments.js"></script>
 </body>
 </html>

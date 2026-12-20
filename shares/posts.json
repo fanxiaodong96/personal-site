@@ -2,6 +2,14 @@
   "updated": "2026-12-18",
   "posts": [
     {
+      "slug": "comment-on-the-prototype",
+      "type": "text",
+      "date": "2026-12-18",
+      "title": "我把原型玩了一把",
+      "summary": "篮球经理网页原型的第一次外部试玩：体能打折设计让输球变得自找，这个反馈值一条日志。",
+      "href": "p/comment-on-the-prototype/"
+    },
+    {
       "slug": "moving-to-my-own-domain",
       "type": "text",
       "date": "2026-12-18",

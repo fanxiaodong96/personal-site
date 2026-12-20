@@ -16,6 +16,7 @@ LLM_MODEL = ""                 # 空 = 用占位反馈；填模型名则接大�
 MAX_BYTES = "20971520"         # 20MB
 MAX_SECONDS = "180"
 DAILY_PER_IP = "20"
+DAILY_PER_IP_COMMENTS = "30"      # 评论区限额，见 README 第 6 节
 DAILY_TOTAL = "500"
 ALLOWED_MIME = "audio/webm,audio/mpeg,audio/mp4,audio/wav,audio/aac"
 EXTRA_ORIGINS = ""             # 本地联调用的额外来源，逗号分隔
