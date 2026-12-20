@@ -1,0 +1,22 @@
+{
+  "season": 1,
+  "money": 120,
+  "clubs": [
+    { "id": "harbor", "name": "港口城", "strength": 62 },
+    { "id": "ridge", "name": "山脊队", "strength": 55 },
+    { "id": "foundry", "name": "铸造厂队", "strength": 70 },
+    { "id": "orchard", "name": "果园队", "strength": 48 }
+  ],
+  "players": [
+    { "id": "p1", "name": "控卫 · 阿哲", "role": "PG", "skill": 58, "stamina": 80 },
+    { "id": "p2", "name": "分卫 · 小林", "role": "SG", "skill": 63, "stamina": 75 },
+    { "id": "p3", "name": "小前 · 大刘", "role": "SF", "skill": 60, "stamina": 78 },
+    { "id": "p4", "name": "大前 · 阿海", "role": "PF", "skill": 55, "stamina": 82 },
+    { "id": "p5", "name": "中锋 · 老塔", "role": "C", "skill": 66, "stamina": 70 }
+  ],
+  "rookies": [
+    { "name": "左手新人", "skill": 50, "cost": 30 },
+    { "name": "速度型后卫", "skill": 57, "cost": 45 },
+    { "name": "高个射手", "skill": 61, "cost": 60 }
+  ]
+}

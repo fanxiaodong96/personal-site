@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="一个做游戏的人的小站：记录项目开发过程、学到的方法，以及踩过的坑。">
+  <meta name="description" content="fanxiaodong.org：一个做游戏的人的小站。篮球经理玩法原型、英语口语实践、以及照片文字视频的发布。">
   <meta name="author" content="fanxiaodong96">
   <link rel="stylesheet" href="style.css">
-  <title>做游戏的一些记录 · fanxiaodong96</title>
+  <title>做游戏的一些记录 · fanxiaodong.org</title>
 </head>
 <body>
   <header class="wrap">
@@ -14,10 +14,10 @@
       <a class="brand" href="index.html">我的小站</a>
       <ul>
         <li><a href="index.html" aria-current="page">首页</a></li>
+        <li><a href="game/">篮球经理</a></li>
+        <li><a href="english/">英语实践</a></li>
+        <li><a href="shares/">发布</a></li>
         <li><a href="logs.html">开发日志</a></li>
-        <li><a href="#about">关于我</a></li>
-        <li><a href="#work">正在做的事</a></li>
-        <li><a href="#contact">联系</a></li>
       </ul>
     </nav>
   </header>
@@ -27,7 +27,36 @@
       <div class="eyebrow">开发日志 · <a class="who" href="https://github.com/fanxiaodong96" rel="me noopener" target="_blank">fanxiaodong96</a></div>
       <h1 id="intro-title">我在这里记录做游戏的过程。</h1>
       <p class="lead">我负责一个小团队的项目协调，也动手做内容。习惯把想法拆成一步步能完成的小事，做完就记下来。</p>
-      <a class="button" href="logs.html">看开发日志</a>
+      <p class="lead">这个站现在有三块东西：一个篮球经理的玩法原型、一个口语练习工具、和一个能发照片文字视频的地方。</p>
+    </section>
+
+    <section id="features" aria-labelledby="f-title">
+      <h2 id="f-title">三个功能</h2>
+      <div class="cards three">
+        <article class="card feat">
+          <h3>篮球经理</h3>
+          <p>经营一支球队：定训练重点、排轮换、打比赛。数值和节奏是否好玩，在浏览器里验证最快。</p>
+          <p class="tech">纯静态 · 存档在浏览器 · 不需要后端</p>
+          <a class="button" href="game/">进入</a>
+        </article>
+        <article class="card feat">
+          <h3>英语实践</h3>
+          <p>录一段真实的话，拿到文字稿和具体到音素的指导意见，而不是笼统的打分。</p>
+          <p class="tech">需要后端 · 密钥不进浏览器 · 异步作业</p>
+          <a class="button" href="english/">进入</a>
+        </article>
+        <article class="card feat">
+          <h3>发布</h3>
+          <p>照片、文字、视频。每条有独立地址，发到别的平台会显示成带标题和摘要的卡片。</p>
+          <p class="tech">纯静态 · 一条帖子一个 HTML · OG 标签</p>
+          <a class="button" href="shares/">进入</a>
+        </article>
+      </div>
+      <p class="hint">
+        三块的实现方式不一样，不是随意的：判据是「计算发生在哪、要不要存用户内容、要不要密钥」。
+        任何一条落在服务器上，静态托管就不够用。全部推理写在
+        <a href="docs/ARCHITECTURE.md">架构文档</a>里。
+      </p>
     </section>
 
     <section id="about">
@@ -44,10 +73,11 @@
           <h3>一款经营类游戏</h3>
           <p>目前的主要项目，从玩法原型开始打磨。我负责把目标拆成可验证的小步骤，再一块块做出来。</p>
           <span class="tag">开发中</span>
+          <a class="tag" href="game/">网页原型 →</a>
         </article>
         <article class="card">
           <h3>把过程写出来</h3>
-          <p>边做边记录：怎么定优先级、怎么小团队配合、哪些做法实际管用。之后会整理成日志。</p>
+          <p>边做边记录：怎么定优先级、怎么小团队配合、哪些做法实际管用。踩过的坑也一并写。</p>
           <a class="tag" href="logs.html">已有几条 →</a>
         </article>
       </div>

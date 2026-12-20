@@ -103,3 +103,178 @@ footer { padding: 28px 0 40px; border-top: 1px solid var(--line); color: var(--m
   .cards { grid-template-columns: 1fr; }
   .card, .log { padding: 20px; }
 }
+
+/* ---------- 三个功能页共用 ---------- */
+.cards.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.feat h3 { font-size: 1.25rem; }
+.feat .tech {
+  margin: 12px 0 16px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #eef2f8;
+  color: var(--muted);
+  font-size: .8rem;
+  letter-spacing: .01em;
+}
+.notice {
+  margin: 22px 0 26px;
+  padding: 18px 22px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 12px 12px 0;
+  background: #edf1ff;
+  font-size: .95rem;
+}
+.notice a { color: var(--accent); }
+pre.code {
+  margin: 16px 0;
+  padding: 16px 18px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #0f1b2d;
+  color: #dbe6f5;
+  font: .85rem/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* ---------- 英语实践 ---------- */
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; align-items: start; }
+.field { display: block; margin-bottom: 14px; }
+.field span { display: block; margin-bottom: 5px; color: var(--muted); font-size: .85rem; }
+.field input, .field select {
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: .95rem;
+}
+.field input:focus-visible, .field select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.drop {
+  padding: 22px 18px;
+  border: 2px dashed var(--line);
+  border-radius: 14px;
+  background: #fbfdff;
+  text-align: center;
+  cursor: pointer;
+}
+.drop p { margin: 0; }
+.drop .hint { margin-top: 8px; }
+.drop:hover, .drop.over, .drop:focus-visible { border-color: var(--accent); background: #f3f6ff; }
+.drop.over { box-shadow: inset 0 0 0 3px rgb(54 95 203 / .12); }
+.timer { display: inline-block; margin-left: 10px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.picked { margin: 16px 0 10px; color: var(--ink); font-size: .92rem; }
+.hint { color: var(--muted); font-size: .85rem; }
+.danger { color: #a3261f; font-weight: 650; }
+
+.button.ghost { color: var(--accent); background: #edf1ff; }
+.button.ghost:hover { background: #dbe4ff; }
+.button:disabled { opacity: .45; cursor: not-allowed; filter: none; }
+
+.steps { margin: 0 0 14px; padding-left: 22px; color: var(--muted); }
+.steps li { margin: 6px 0; transition: color .2s; }
+.steps li.doing { color: var(--accent); font-weight: 650; }
+.steps li.done { color: var(--ink); }
+.steps li.done::marker { color: #1f7a4d; }
+
+.transcript {
+  margin: 0 0 12px;
+  padding: 18px 20px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 12px 12px 0;
+  background: #fbfdff;
+  font-size: 1.1rem;
+  line-height: 1.6;
+}
+.h3 { margin: 22px 0 10px; font-size: 1.2rem; }
+.h4 { margin: 20px 0 8px; font-size: 1rem; color: var(--muted); }
+.summary { margin: 0 0 14px; }
+.points { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.points li {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbfdff;
+  font-size: .95rem;
+}
+.ptype {
+  display: inline-block;
+  margin-right: 10px;
+  padding: 2px 9px;
+  border-radius: 99px;
+  background: #edf1ff;
+  color: var(--accent);
+  font-size: .78rem;
+  font-weight: 650;
+}
+.points li.pronunciation .ptype { background: #e7f4ec; color: #1f7a4d; }
+.points li.grammar .ptype { background: #fdf0e3; color: #96561a; }
+.practice { margin: 0; padding-left: 22px; color: var(--muted); }
+.practice li { margin: 5px 0; }
+
+/* ---------- 发布 ---------- */
+.feed { margin: 0; padding: 0; list-style: none; display: grid; gap: 16px; }
+.post { padding: 22px 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
+.postlink { display: block; color: inherit; text-decoration: none; }
+.postlink time { color: var(--muted); font-size: .82rem; font-variant-numeric: tabular-nums; }
+.postlink h2 { margin: 4px 0 8px; font-size: 1.2rem; }
+.postlink p { margin: 0 0 12px; color: var(--muted); font-size: .95rem; }
+.postlink:hover h2 { color: var(--accent); }
+.post > .tag { margin-top: 0; }
+.share { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.sharebtn {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: #fbfdff;
+  color: var(--muted);
+  font: inherit;
+  font-size: .82rem;
+  cursor: pointer;
+}
+.sharebtn:hover, .sharebtn:focus-visible { border-color: var(--accent); color: var(--accent); }
+.sharebtn.sys { background: #edf1ff; color: var(--accent); border-color: transparent; }
+.howto .steps li { color: var(--ink); }
+
+.article time { color: var(--muted); font-size: .85rem; }
+.article h1 { font-size: clamp(1.9rem, 5vw, 2.8rem); }
+.crumb { margin: 0 0 6px; color: var(--muted); font-size: .85rem; }
+.crumb a { color: var(--accent); }
+.sharebox {
+  margin: 30px 0 10px;
+  padding: 20px 22px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #fbfdff;
+}
+
+/* ---------- 篮球经理 ---------- */
+.clubhead { display: grid; grid-template-columns: 200px 1fr; gap: 22px; align-items: start; }
+.kv { display: flex; justify-content: space-between; margin: 6px 0; font-size: .95rem; }
+.kv span { color: var(--muted); }
+.squad { display: grid; gap: 6px; }
+.pl {
+  display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: center;
+  padding: 8px 12px; border-radius: 9px; background: #f4f7fc; font-size: .88rem;
+}
+.pl.starter { background: #edf1ff; }
+.pl .pn { color: var(--ink); }
+.pl .ps, .pl .pst { color: var(--muted); font-variant-numeric: tabular-nums; }
+.acts { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
+.acts .button { margin-top: 0; }
+.logbox { margin-top: 16px; display: grid; gap: 6px; }
+.logbox p { margin: 0; padding: 9px 12px; border-radius: 9px; background: #f4f7fc; font-size: .88rem; }
+.logbox p.win { background: #e7f4ec; }
+.logbox p.lose { background: #fdf0e3; }
+.logbox p.note { background: #edf1ff; color: var(--accent); }
+
+@media (max-width: 600px) {
+  .cards.three { grid-template-columns: 1fr; }
+  .row2, .clubhead { grid-template-columns: 1fr; }
+  .kv { font-size: .9rem; }
+  .share { gap: 6px; }
+}

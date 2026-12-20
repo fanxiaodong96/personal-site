@@ -1,0 +1,21 @@
+{
+  "updated": "2026-12-18",
+  "posts": [
+    {
+      "slug": "moving-to-my-own-domain",
+      "type": "text",
+      "date": "2026-12-18",
+      "title": "把网站搬到自己域名，然后把它弄挂了",
+      "summary": "从 github.io 搬到 fanxiaodong.org，中间踩了一个拓扑死锁：橙云代理和 GitHub 的证书签发互相排斥。",
+      "href": "p/moving-to-my-own-domain/"
+    },
+    {
+      "slug": "hello",
+      "type": "text",
+      "date": "2026-12-16",
+      "title": "这个站的第一条记录",
+      "summary": "从一个空 HTML 文件到公开网址的完整链条：写页面、暂存、提交、推送、Pages 发布。",
+      "href": "p/hello/"
+    }
+  ]
+}

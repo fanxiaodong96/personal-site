@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="fanxiaodong.org">
+  <meta property="og:title" content="这个站的第一条记录">
+  <meta property="og:description" content="从一个空 HTML 文件到公开网址的完整链条：写页面、暂存、提交、推送、Pages 发布。">
+  <meta property="og:url" content="https://fanxiaodong.org/shares/p/hello/">
+  <meta name="twitter:card" content="summary">
+  <title>这个站的第一条记录 · fanxiaodong.org</title>
+  <link rel="stylesheet" href="../../../style.css">
+</head>
+<body>
+  <header class="wrap">
+    <nav aria-label="主导航">
+      <a class="brand" href="../../../index.html">我的小站</a>
+      <ul>
+        <li><a href="../../../index.html">首页</a></li>
+        <li><a href="../../../game/">篮球经理</a></li>
+        <li><a href="../../../english/">英语实践</a></li>
+        <li><a href="../../" aria-current="page">发布</a></li>
+        <li><a href="../../../logs.html">开发日志</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main class="wrap page article">
+    <p class="crumb"><a href="../../">发布</a> · 文字</p>
+    <time datetime="2026-12-16">2026 年 12 月 16 日</time>
+    <h1>这个站的第一条记录</h1>
+
+    <p>最开始我以为「做网站」是要先学一门框架。实际动手后发现，让它出现在公网上的必要环节只有这几个：</p>
+
+    <pre class="code">写 index.html
+  → git add（放进暂存区，挑选哪些文件参与下次提交）
+  → git commit（存进本地历史）
+  → git push（同步到 GitHub）
+  → Pages 读 main 根目录，挂到公开网址</pre>
+
+    <p>两个当时没想通的点，后来反复用到：</p>
+    <p><strong>commit 不是提交「你改过的所有文件」，而是提交「暂存区里放好的文件」。</strong>所以可以只挑一部分进去，把不想公开的文件留在外面。这个区别在我后来检查提交记录里有没有泄露邮箱时救过一次。</p>
+    <p><strong>本地提交和公开之间隔着一道 push。</strong>提交错了可以就地改写历史，代价很小；一旦推送给别人，同样的修改就变成「重写历史」，需要强推、需要确认没人基于旧提交干活。所以凡是可能公开的内容，都在 push 前看一眼。</p>
+
+    <p>页面上所有链接都写成相对路径（<code>logs.html</code> 而不是 <code>/logs.html</code>）。当时只是为了少打几个字，后来搬到自己的域名上，整站一行没改。</p>
+
+    <div class="sharebox">
+      <strong>把这条发到别的平台</strong>
+      <div class="share" id="share"></div>
+      <p class="hint" id="absurl"></p>
+    </div>
+    <p class="crumb"><a href="../../">← 回到发布列表</a></p>
+  </main>
+
+  <footer class="wrap">© 2026 <a class="who" href="https://github.com/fanxiaodong96" rel="me noopener" target="_blank">fanxiaodong96</a> · 用 HTML 和 CSS 手工制作</footer>
+
+  <script src="../share.js"></script>
+</body>
+</html>

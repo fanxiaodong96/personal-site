@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <!-- 分享卡片靠这几个标签。爬虫不执行 JS，所以内容必须写死在这里，不能等前端去拉。 -->
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="fanxiaodong.org">
+  <meta property="og:title" content="把网站搬到自己域名，然后把它弄挂了">
+  <meta property="og:description" content="从 github.io 搬到 fanxiaodong.org，中间踩了一个拓扑死锁：橙云代理和 GitHub 的证书签发互相排斥。">
+  <meta property="og:url" content="https://fanxiaodong.org/shares/p/moving-to-my-own-domain/">
+  <!-- 有封面图时取消注释并换成绝对地址；没有图就别写，写个 404 的地址会让卡片变成破图 -->
+  <!-- <meta property="og:image" content="https://fanxiaodong.org/shares/p/moving-to-my-own-domain/cover.jpg"> -->
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="把网站搬到自己域名，然后把它弄挂了">
+  <meta name="twitter:description" content="橙云代理和 GitHub 的证书签发互相排斥，这是一个拓扑层面的死锁，不是等一等能解决的问题。">
+
+  <title>把网站搬到自己域名，然后把它弄挂了 · fanxiaodong.org</title>
+  <link rel="stylesheet" href="../../../style.css">
+</head>
+<body>
+  <header class="wrap">
+    <nav aria-label="主导航">
+      <a class="brand" href="../../../index.html">我的小站</a>
+      <ul>
+        <li><a href="../../../index.html">首页</a></li>
+        <li><a href="../../../game/">篮球经理</a></li>
+        <li><a href="../../../english/">英语实践</a></li>
+        <li><a href="../../" aria-current="page">发布</a></li>
+        <li><a href="../../../logs.html">开发日志</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main class="wrap page article">
+    <p class="crumb"><a href="../../">发布</a> · 文字</p>
+    <time datetime="2026-12-18">2026 年 12 月 18 日</time>
+    <h1>把网站搬到自己域名，然后把它弄挂了</h1>
+
+    <p>网站原本在 <code>fanxiaodong96.github.io/personal-site/</code>。买了 <code>fanxiaodong.org</code>，托管在 Cloudflare，目标是搬到自己的域名上。前半程顺利：GitHub 侧写好自定义域名，仓库里自动生成一个 <code>CNAME</code> 文件；Cloudflare 侧加了四条 A 记录和一条 www 的 CNAME。</p>
+
+    <p>然后站点打不开了，报 <strong>Error 526</strong>。</p>
+
+    <h2>死锁在哪</h2>
+    <p>我当时开着橙云（Proxied）。橙云的意思是：Cloudflare 把 DNS 的答复<strong>替换成它自己的 IP</strong>，访客先到 Cloudflare 边缘，再由它回源找我配置的源站。</p>
+    <p>而 GitHub Pages 给自定义域名签证书有个前提：<strong>它要先在 DNS 里看见我指向它的 IP</strong>。橙云恰好把这件事挡住了——GitHub 反复查询，只看见 Cloudflare 的地址，于是永远认为验证不通过，永远不签发 <code>fanxiaodong.org</code> 的证书。</p>
+    <p>我这边又恰好把加密模式设成了 Full (strict)，它要求源站证书的主机名必须匹配。没有匹配的证书，就只剩 <code>*.github.io</code> 那一张——于是握手失败，526。</p>
+
+    <pre class="code">橙云 → DNS 答 Cloudflare 的 IP
+    → GitHub 验证不通过 → 不签我的域名证书
+    → strict 校验必然失败 → 526</pre>
+
+    <p>这是<strong>拓扑层面的死锁</strong>，不是等一等能解决的。我当时以为只是证书还在签发，白等了很久。</p>
+
+    <h2>真正的错在哪</h2>
+    <p>不是配置错，是我给的建议错。Full (strict) 是 Cloudflare 的通用最佳实践，但它的前提是「源站有自己的证书」。GitHub Pages 在橙云下永远拿不到这张证书，所以对这个组合而言，strict 是<strong>物理上不可能成立</strong>的配置。我当时没先验证 GitHub 到底签没签，就把通用建议套了上来。</p>
+    <p>诊断的关键一步是绕过 DNS 直连源站：</p>
+    <pre class="code">curl --resolve fanxiaodong.org:443:185.199.108.153 https://fanxiaodong.org/
+# GitHub 出示的是 CN=*.github.io，SAN 里没有我的域名 → 证书确实没签</pre>
+    <p>这一条就把「内容有没有上线」和「证书签没签」两个问题分开了。答案是内容一直在（HTTP 200），只有证书缺失。所以修法不是等，而是换路径。</p>
+
+    <h2>修法与副产品</h2>
+    <p>把记录切成灰云（DNS only），让 DNS 直接答 GitHub 的四个 IP。GitHub 立刻能验证、开始签发证书，代价是要等 15–60 分钟，期间 <code>https://</code> 会报证书错误——这回真的是正常等待，因为死锁已经解开了。</p>
+    <p>副产品是学到一件反直觉的事：<strong>灰云还是橙云不是域名的属性，是每条记录的属性</strong>。同一个 zone 里，站点记录必须灰云（为了让 GitHub 签证书），而将来的 API 子域名必须橙云（Cloudflare Worker 靠路由拦请求，官方要求记录被代理，灰云的话请求根本不会经过 Cloudflare）。两种要求同时成立，互不冲突。</p>
+
+    <h2>顺带确认的一件事</h2>
+    <p>换域名后，站点的页面<strong>一行都没改</strong>。因为所有链接从一开始就写成相对路径（<code>logs.html</code>、<code>../style.css</code>），而不是 <code>/logs.html</code>。站点从子目录 <code>/personal-site/</code> 搬到域名根目录，相对路径自动跟着走。</p>
+    <p>唯一要改的是分享 meta 里的 <code>og:url</code>——那里必须是绝对地址，因为爬虫从外部来看这个页面，手里没有「当前在哪」的上下文。站内链接用相对、分享标签用绝对，方向刚好相反。</p>
+
+    <div class="sharebox">
+      <strong>把这条发到别的平台</strong>
+      <p class="hint">下面的按钮不是「推送」，而是打开对方平台的发帖页并预填这条的绝对地址。能不能显示成卡片，取决于本页 head 里的 <code>og:</code> 标签。</p>
+      <div class="share" id="share"></div>
+      <p class="hint" id="absurl"></p>
+    </div>
+
+    <p class="crumb"><a href="../../">← 回到发布列表</a></p>
+  </main>
+
+  <footer class="wrap">© 2026 <a class="who" href="https://github.com/fanxiaodong96" rel="me noopener" target="_blank">fanxiaodong96</a> · 用 HTML 和 CSS 手工制作</footer>
+
+  <script src="../share.js"></script>
+</body>
+</html>

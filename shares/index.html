@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="我发布的照片、文字和视频。每条都可以直接分享到其他网站。">
+  <link rel="stylesheet" href="../style.css">
+  <title>发布 · fanxiaodong.org</title>
+</head>
+<body>
+  <header class="wrap">
+    <nav aria-label="主导航">
+      <a class="brand" href="../index.html">我的小站</a>
+      <ul>
+        <li><a href="../index.html">首页</a></li>
+        <li><a href="../game/">篮球经理</a></li>
+        <li><a href="../english/">英语实践</a></li>
+        <li><a href="./" aria-current="page">发布</a></li>
+        <li><a href="../logs.html">开发日志</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main class="wrap page">
+    <div class="eyebrow">功能三 · 纯静态实现</div>
+    <h1>发布与分享</h1>
+    <p class="lead">照片、文字、视频。每条都有独立地址，可以直接发到别的平台，对方会显示成带标题和摘要的卡片。</p>
+
+    <div class="notice">
+      <strong>这一页的内容靠 <code>posts.json</code> 渲染，但每条帖子本身是静态文件。</strong>
+      分工是有原因的：分享平台抓预览时基本不执行 JavaScript，所以能被分享的那个 URL 必须把标题、摘要、封面写死在自己的 HTML 里。
+      列表页只是索引。原理见 <a href="../docs/ARCHITECTURE.md">架构文档</a>第三节。
+    </div>
+
+    <p class="hint" id="count" aria-live="polite"></p>
+    <ul class="feed" id="feed"><li class="hint">正在读取清单…</li></ul>
+
+    <section class="card howto" aria-labelledby="how-title">
+      <h2 id="how-title">怎么发一条新的</h2>
+      <ol class="steps">
+        <li>在 <code>shares/posts.json</code> 的 <code>posts</code> 数组开头加一条（<code>slug / type / date / title / summary / href</code>）</li>
+        <li>建 <code>shares/p/&lt;slug&gt;/index.html</code>，照现有帖子抄结构，把 <code>og:</code> 标签换成这条自己的</li>
+        <li>照片或视频放进 <code>shares/p/&lt;slug&gt;/</code> 同目录，<code>og:image</code> 写<strong>绝对地址</strong></li>
+        <li><code>git add</code> → <code>commit</code> → <code>push</code>，等 Pages 重建</li>
+      </ol>
+      <p class="hint">
+        现在只有我本人能发：内容就是仓库里的文件，发布等于提交。将来若要别人也能发，就需要账号、对象存储和审核，
+        那是另一个量级的东西，见架构文档第八节的演进顺序。
+      </p>
+    </section>
+  </main>
+
+  <footer class="wrap">© 2026 <a class="who" href="https://github.com/fanxiaodong96" rel="me noopener" target="_blank">fanxiaodong96</a> · 用 HTML 和 CSS 手工制作</footer>
+
+  <script src="feed.js"></script>
+</body>
+</html>

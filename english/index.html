@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="英语口语练习：上传一段真实对话录音，拿到文字稿和针对性的指导意见。">
+  <link rel="stylesheet" href="../style.css">
+  <title>英语实践 · fanxiaodong.org</title>
+</head>
+<body>
+  <header class="wrap">
+    <nav aria-label="主导航">
+      <a class="brand" href="../index.html">我的小站</a>
+      <ul>
+        <li><a href="../index.html">首页</a></li>
+        <li><a href="../game/">篮球经理</a></li>
+        <li><a href="./" aria-current="page">英语实践</a></li>
+        <li><a href="../shares/">发布</a></li>
+        <li><a href="../logs.html">开发日志</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main class="wrap page">
+    <div class="eyebrow">功能二 · 需要后端配合</div>
+    <h1>录一段真话，拿到文字稿和指导</h1>
+    <p class="lead">不是跟读打分，而是把你实际说出的内容转成文字，再指出具体哪里可以说得更好。</p>
+
+    <div class="notice">
+      <strong>这一页会用到后端服务。</strong>
+      密钥不能放进浏览器（F12 就能看到），音频也不能塞进 Git 仓库，所以转写和反馈都由
+      <code>api.fanxiaodong.org</code> 处理。后端还没部署时，下面的流程会给出明确提示而不是白屏。
+      原理见 <a href="../docs/ARCHITECTURE.md">架构文档</a>。
+    </div>
+
+    <section class="card" aria-labelledby="rec-title">
+      <h2 id="rec-title">1 · 录或传</h2>
+
+      <div class="row2">
+        <div>
+          <label class="field">
+            <span>想练的原句或场景（可选，给转写和反馈当上下文）</span>
+            <input id="prompt" type="text" maxlength="500" placeholder="例如：跟同事说明会议推迟到周一">
+          </label>
+          <label class="field">
+            <span>你的水平</span>
+            <select id="level">
+              <option value="beginner">初级 · 说清楚就行</option>
+              <option value="intermediate" selected>中级 · 日常交流</option>
+              <option value="advanced">高级 · 讲究地道</option>
+            </select>
+          </label>
+        </div>
+
+        <div>
+          <div id="drop" class="drop" tabindex="0" role="button" aria-label="选择或拖入音频文件">
+            <p>把音频拖到这里，或点我选文件</p>
+            <p class="hint">支持 webm / mp3 / m4a / wav / aac · 最大 20MB · 最长 180 秒</p>
+            <input id="file" type="file" accept="audio/*" hidden>
+          </div>
+          <button id="record" class="button ghost" type="button">直接录音</button>
+          <span id="timer" class="timer" aria-live="polite"></span>
+        </div>
+      </div>
+
+      <p id="picked" class="picked" aria-live="polite"></p>
+      <button id="submit" class="button" type="button" disabled>提交练习</button>
+    </section>
+
+    <section class="card" id="progress" hidden aria-labelledby="p-title">
+      <h2 id="p-title">2 · 处理中</h2>
+      <ol class="steps" id="steps">
+        <li data-status="received">已收到，排队中</li>
+        <li data-status="transcribing">转写成文字</li>
+        <li data-status="reviewing">生成指导意见</li>
+        <li data-status="done">完成</li>
+      </ol>
+      <p class="hint" id="jobline"></p>
+    </section>
+
+    <section class="card" id="result" hidden aria-labelledby="r-title">
+      <h2 id="r-title">3 · 文字稿</h2>
+      <blockquote id="transcript" class="transcript"></blockquote>
+      <p class="hint" id="meta"></p>
+
+      <h2 class="h3">指导意见</h2>
+      <p id="summary" class="summary"></p>
+      <ul id="points" class="points"></ul>
+      <h3 class="h4">下次可以这样练</h3>
+      <ol id="practice" class="practice"></ol>
+      <button id="again" class="button ghost" type="button">再练一段</button>
+    </section>
+
+    <section class="card" id="failure" hidden aria-labelledby="f-title">
+      <h2 id="f-title">没跑成功</h2>
+      <p id="failmsg" class="danger"></p>
+      <p class="hint" id="failhint"></p>
+      <button id="retry" class="button ghost" type="button">重试</button>
+    </section>
+  </main>
+
+  <footer class="wrap">© 2026 <a class="who" href="https://github.com/fanxiaodong96" rel="me noopener" target="_blank">fanxiaodong96</a> · 用 HTML 和 CSS 手工制作</footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
