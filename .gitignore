@@ -1,1 +1,14 @@
+# macOS
 .DS_Store
+
+# 密钥与本地环境：真实密钥永不进仓库（公开仓库，一次提交即永久泄露）
+api/.dev.vars
+*.pem
+*.key
+
+# wrangler 本地缓存
+.wrangler/
+
+# 依赖与构建产物（现在零依赖，将来引入时再用到）
+node_modules/
+dist/

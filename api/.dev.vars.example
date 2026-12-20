@@ -1,0 +1,21 @@
+# 复制成 .dev.vars 后填值。本文件只列变量名，可以提交；.dev.vars 已在 .gitignore 里，不会进仓库。
+#
+#   cp .dev.vars.example .dev.vars
+#
+# 本地开发（wrangler dev）读 .dev.vars；部署到生产用命令行注入：
+#
+#   wrangler secret put WHISPER_API_KEY
+#
+# 判断标准：任何会被 git push 的文件里都不该出现密钥值。这是公开仓库，
+# 一次提交就永久泄露，事后删掉也能从历史里翻出来。
+
+# STT（语音转文字）—— 按 STT_PROVIDER 用哪一家就填哪一家的
+WHISPER_API_KEY=
+ALIYUN_ACCESS_KEY_ID=
+ALIYUN_ACCESS_KEY_SECRET=
+XFYUN_APP_ID=
+XFYUN_API_KEY=
+XFYUN_API_SECRET=
+
+# LLM（生成指导意见）
+LLM_API_KEY=

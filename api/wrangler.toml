@@ -1,0 +1,34 @@
+name = "english-practice-api"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+# 自定义域名路由。⚠️ 前提：Cloudflare 里 api.fanxiaodong.org 这条记录必须是【橙云 Proxied】。
+# 灰云的记录请求会绕过 Cloudflare，Worker 根本不会被触发（官方要求，见 docs/ARCHITECTURE.md 第五节）。
+# 用 wrangler 添加也可以：wrangler versions deploy 后在 dashboard 绑域名。
+routes = [
+  { pattern = "api.fanxiaodong.org", custom_domain = true },
+]
+
+# 非敏感配置放这里。密钥一律用 `wrangler secret put`，绝不写进本文件 —— 这个文件会进公开仓库。
+[vars]
+STT_PROVIDER = "stub"          # stub | openai | aliyun | xfyun ；先跑通链路再接真服务
+LLM_MODEL = ""                 # 空 = 用占位反馈；填模型名则接大模型出真实指导
+MAX_BYTES = "20971520"         # 20MB
+MAX_SECONDS = "180"
+DAILY_PER_IP = "20"
+DAILY_TOTAL = "500"
+ALLOWED_MIME = "audio/webm,audio/mpeg,audio/mp4,audio/wav,audio/aac"
+EXTRA_ORIGINS = ""             # 本地联调用的额外来源，逗号分隔
+
+# 音频放 R2，不进 Git 仓库。桶在 dashboard 或 `wrangler r2 bucket create` 建。
+[[r2_buckets]]
+binding = "AUDIO_BUCKET"
+bucket_name = "english-practice-audio"
+
+# 作业状态放 KV。
+[[kv_namespaces]]
+binding = "JOBS_KV"
+id = ""                        # 建好 namespace 后把 id 填这里；id 不是密钥，可以提交
+
+[observability]
+enabled = true                 # 日志里不打印音频内容与密钥
