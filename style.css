@@ -278,3 +278,44 @@ pre.code {
   .kv { font-size: .9rem; }
   .share { gap: 6px; }
 }
+
+/* ---------- 项目介绍页（game/） ---------- */
+.featgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+.loop { margin: 12px 0; padding-left: 20px; }
+.loop li { margin: 8px 0; }
+.loop strong { color: var(--accent); }
+.checklist { margin: 12px 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.checklist li { display: flex; align-items: baseline; gap: 10px; font-size: .93rem; }
+.checklist li::before { flex: none; font-weight: 700; }
+.checklist li.done::before { content: "✓"; color: #1f7a4d; }
+.checklist li.todo::before { content: "○"; color: var(--muted); }
+.checklist .where { flex: none; margin-left: auto; font-size: .8rem; color: var(--muted); }
+.checklist .where a { color: var(--accent); }
+
+/* ---------- 评论区 ---------- */
+.comments { margin-top: 26px; }
+.clist { margin: 0 0 18px; padding: 0; list-style: none; display: grid; gap: 10px; }
+.comment { padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: #fbfdff; }
+.cname { font-weight: 650; font-size: .9rem; }
+.ctime { margin-left: 10px; color: var(--muted); font-size: .78rem; font-variant-numeric: tabular-nums; }
+.ctext { margin: 6px 0 0; font-size: .95rem; white-space: pre-wrap; }
+.comments form .field textarea {
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: .95rem;
+  resize: vertical;
+}
+.comments form .field textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.comments form .button { margin-top: 0; }
+.comments [data-status] { margin-left: 12px; }
+
+@media (max-width: 600px) {
+  .featgrid { grid-template-columns: 1fr; }
+  .checklist li { flex-wrap: wrap; }
+  .checklist .where { margin-left: 0; }
+}

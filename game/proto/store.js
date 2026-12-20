@@ -9,7 +9,8 @@
  */
 
 const KEY = "bbclub:save:v1";
-const DATA = "data/clubs.json";
+// 页面在 game/proto/，数据表在 game/data/：往上跳一级再进 data/
+const DATA = "../data/clubs.json";
 
 let cfg = null;
 let state = null;

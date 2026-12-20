@@ -3,9 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="篮球经理：经营一支球队，安排训练和比赛，看一个赛季怎么被一个个决定推着走。">
+  <meta name="description" content="篮球经理：一款球队经营游戏的设计与开发记录——核心循环、当前进度、怎么玩到原型。">
+  <meta name="author" content="fanxiaodong96">
   <link rel="stylesheet" href="../style.css">
-  <title>篮球经理 · fanxiaodong.org</title>
+  <title>篮球经理 · 项目介绍 · fanxiaodong.org</title>
 </head>
 <body>
   <header class="wrap">
@@ -22,76 +23,69 @@
   </header>
 
   <main class="wrap page">
-    <div class="eyebrow">功能一 · 纯静态，不需要后端</div>
+    <div class="eyebrow">功能一 · 主要项目 · 持续更新</div>
     <h1>篮球经理</h1>
-    <p class="lead">经营一支球队：定训练重点、排轮换、打比赛，然后接受结果。存档存在你自己的浏览器里。</p>
+    <p class="lead">经营一支篮球队：你决定练什么、谁上场、钱花在哪，然后看这些决定在记分牌上兑现。这一页讲设计，原型可以直接玩。</p>
 
-    <div class="notice">
-      <strong>为什么这个功能不需要后端。</strong>
-      游戏的全部计算都能发生在访客的浏览器里，存档用 <code>localStorage</code> 就够 —— 没有密钥、不需要存用户内容到服务器，
-      所以它和「发布」一样可以纯静态。这和 <a href="../english/">英语实践</a> 正好相反：那边必须有线上服务，
-      原因见 <a href="../docs/ARCHITECTURE.md">架构文档</a>第二节。
+    <div class="featgrid">
+      <section class="card" aria-labelledby="loop-title">
+        <h2 id="loop-title">核心循环</h2>
+        <p>游戏的一周长这样，每一步都在给下一步埋变量：</p>
+        <ol class="loop">
+          <li><strong>安排</strong> — 训练涨属性但耗体能；休息回体能但属性不动；考察新秀花钱但可能捡到宝</li>
+          <li><strong>比赛</strong> — 战力由主力技能均值和体能共同决定，体能不足会明显打折</li>
+          <li><strong>结算</strong> — 赢球奖金多，输球也有保底；球员的属性和体能随之变化</li>
+        </ol>
+        <p class="hint">设计的赌注是：<strong>「练阵容还是攒钱」「主力累了换不换」这两难能不能让人纠结起来</strong>。经营感的来源不是数字多，而是每个数字都有代价。</p>
+      </section>
+
+      <section class="card" aria-labelledby="status-title">
+        <h2 id="status-title">当前进度</h2>
+        <ul class="checklist">
+          <li class="done">玩法原型：一周循环 + 五人轮换 + 体能/属性/资金三资源 <span class="where"><a href="proto/">可玩</a></span></li>
+          <li class="done">数值表独立成文件（<code>data/clubs.json</code>），验证完可整份搬进正式工程</li>
+          <li class="todo">转会市场、球员成长曲线 <span class="where">原型里排队</span></li>
+          <li class="todo">完整赛季、排名与季后赛 <span class="where">原型里排队</span></li>
+          <li class="todo">画面、性能、平台上架 <span class="where">正式工程那条线</span></li>
+        </ul>
+        <p class="hint">两条线的分工：网页原型负责验证「好玩吗」，正式工程负责「做成产品」。同一套数值，避免两张皮。</p>
+      </section>
     </div>
 
-    <section class="card" aria-labelledby="club-title">
-      <h2 id="club-title">我的球队</h2>
-      <div class="clubhead">
-        <div>
-          <p class="kv"><span>俱乐部</span><strong id="club-name">—</strong></p>
-          <p class="kv"><span>赛季</span><strong id="season">—</strong></p>
-          <p class="kv"><span>资金</span><strong id="money">—</strong></p>
-          <p class="kv"><span>战绩</span><strong id="record">—</strong></p>
-        </div>
-        <div class="squad" id="squad"></div>
-      </div>
-    </section>
-
-    <section class="card" aria-labelledby="act-title">
-      <h2 id="act-title">本周安排</h2>
-      <p class="hint">每个选择都会改变球员的属性和下一场比赛的走势。这是最小可玩循环：安排 → 比赛 → 看结果 → 再安排。</p>
-      <div class="acts">
-        <button class="button" type="button" data-act="training">加强训练（体能 ↓ 属性 ↑）</button>
-        <button class="button ghost" type="button" data-act="rest">安排休息（体能 ↑ 属性不变）</button>
-        <button class="button ghost" type="button" data-act="scout">考察新秀（花钱，可能捡到好苗子）</button>
-      </div>
-      <p class="hint">先安排一周，再打比赛；只安排不打比赛，属性变化不会显现。</p>
-    </section>
-
-    <section class="card" aria-labelledby="match-title">
-      <h2 id="match-title">下一场</h2>
-      <p id="next" class="hint">还没有安排本周计划，先在上面做一个选择。</p>
-      <button id="play" class="button" type="button" disabled>打这场比赛</button>
-      <div id="log" class="logbox" aria-live="polite"></div>
-    </section>
-
-    <section class="card" aria-labelledby="save-title">
-      <h2 id="save-title">存档</h2>
-      <p class="hint">
-        存在这台设备的浏览器里（<code>localStorage</code>）。清掉浏览器数据或换设备就没了 ——
-        这是纯静态方案的固有代价。将来要做云端存档或跨设备同步，就需要账号和数据库，
-        那时候才把后端补上（架构文档第八节）。
-      </p>
-      <div class="acts">
-        <button id="reset" class="button ghost" type="button">重新开始</button>
-      </div>
-      <p class="hint" id="saveinfo"></p>
-    </section>
-
-    <section class="card" aria-labelledby="native-title">
-      <h2 id="native-title">和 TapTap 上那个版本的关系</h2>
+    <section class="card" aria-labelledby="play-title">
+      <h2 id="play-title">直接玩：网页原型</h2>
       <p>
-        网页版是<strong>玩法原型</strong>：数值、节奏、决策是否有趣，在这里验证最快 —— 改一行刷新就看。
-        完整版的画面、性能和平台上架走 TapTap Maker 那条线，两边是同一个设计的两种载体，不是重复劳动。
+        不用装任何东西，浏览器里就能玩。它验证的是循环本身——没有画面包装，好看与否不参考。
+        存档存在你自己的浏览器里，清掉浏览器数据会丢。
       </p>
+      <a class="button" href="proto/">进入可玩原型 →</a>
       <p class="hint">
-        等网页版验证出结论，再把确定的数值表搬进原生工程。所以这里的 <code>data/clubs.json</code> 是独立数据文件，
-        而不是写死在 JS 里 —— 就是为了能整份搬走。
+        为什么原型敢放出来：全部计算在你自己的浏览器里跑，没有账号、不传任何数据、不需要后端。
+        判据见 <a href="../docs/ARCHITECTURE.md">架构文档</a>第一节。
       </p>
+    </section>
+
+    <section class="card" aria-labelledby="shot-title">
+      <h2 id="shot-title">截图与开发记录</h2>
+      <!-- 截图占位：正式工程的图出来后，放进 shares/ 作为带图的帖子，这里改链接指过去。
+           原则：图先有真实内容再占位，宁缺毋滥。 -->
+      <p>
+        开发过程记在 <a href="../logs.html">开发日志</a>；带图的内容会发到 <a href="../shares/">发布</a> 区，
+        届时这里会补上直达链接。
+      </p>
+      <p class="hint">做过的决定、踩过的坑，都按时间记在那两处，不重复搬运。</p>
+    </section>
+
+    <section class="card" aria-labelledby="feedback-title">
+      <h2 id="feedback-title">想说什么</h2>
+      <p>
+        原型页面上方就是联系入口的挂点。觉得循环有意思或者无聊，都值得告诉我——
+        经营游戏的生死就在「每个决定都有代价」这一点上，我需要外部视角来确认它成立了没有。
+      </p>
+      <a class="button ghost" href="../shares/p/comment-on-the-prototype/">我把原型玩了一把 →</a>
     </section>
   </main>
 
   <footer class="wrap">© 2026 <a class="who" href="https://github.com/fanxiaodong96" rel="me noopener" target="_blank">fanxiaodong96</a> · 用 HTML 和 CSS 手工制作</footer>
-
-  <script src="store.js"></script>
 </body>
 </html>

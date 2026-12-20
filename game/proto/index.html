@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="篮球经理玩法原型：在浏览器里验证经营循环——安排训练、排轮换、打比赛、看数值反馈。">
+  <link rel="stylesheet" href="../../style.css">
+  <title>篮球经理 · 玩法原型 · fanxiaodong.org</title>
+</head>
+<body>
+  <header class="wrap">
+    <nav aria-label="主导航">
+      <a class="brand" href="../../index.html">我的小站</a>
+      <ul>
+        <li><a href="../../index.html">首页</a></li>
+        <li><a href="../" aria-current="page">篮球经理</a></li>
+        <li><a href="../../english/">英语实践</a></li>
+        <li><a href="../../shares/">发布</a></li>
+        <li><a href="../../logs.html">开发日志</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main class="wrap page">
+    <div class="eyebrow">玩法原型 · 纯静态，不需要后端</div>
+    <h1>可玩原型</h1>
+    <p class="lead">经营循环的最小验证：定训练重点、排轮换、打比赛，然后接受结果。存档存在你自己的浏览器里。</p>
+    <p class="hint"><a href="../">← 回到项目介绍页</a> · 这里只放原型，设计与现状见介绍页。</p>
+
+    <div class="notice">
+      <strong>为什么这个功能不需要后端。</strong>
+      游戏的全部计算都能发生在访客的浏览器里，存档用 <code>localStorage</code> 就够 —— 没有密钥、不需要存用户内容到服务器，
+      所以它和「发布」的正文一样可以纯静态。这和 <a href="../../english/">英语实践</a> 正好相反：那边必须有线上服务，
+      原因见 <a href="../../docs/ARCHITECTURE.md">架构文档</a>第二节。
+    </div>
+
+    <section class="card" aria-labelledby="club-title">
+      <h2 id="club-title">我的球队</h2>
+      <div class="clubhead">
+        <div>
+          <p class="kv"><span>俱乐部</span><strong id="club-name">—</strong></p>
+          <p class="kv"><span>赛季</span><strong id="season">—</strong></p>
+          <p class="kv"><span>资金</span><strong id="money">—</strong></p>
+          <p class="kv"><span>战绩</span><strong id="record">—</strong></p>
+        </div>
+        <div class="squad" id="squad"></div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="act-title">
+      <h2 id="act-title">本周安排</h2>
+      <p class="hint">每个选择都会改变球员的属性和下一场比赛的走势。这是最小可玩循环：安排 → 比赛 → 看结果 → 再安排。</p>
+      <div class="acts">
+        <button class="button" type="button" data-act="training">加强训练（体能 ↓ 属性 ↑）</button>
+        <button class="button ghost" type="button" data-act="rest">安排休息（体能 ↑ 属性不变）</button>
+        <button class="button ghost" type="button" data-act="scout">考察新秀（花钱，可能捡到好苗子）</button>
+      </div>
+      <p class="hint">先安排一周，再打比赛；只安排不打比赛，属性变化不会显现。</p>
+    </section>
+
+    <section class="card" aria-labelledby="match-title">
+      <h2 id="match-title">下一场</h2>
+      <p id="next" class="hint">还没有安排本周计划，先在上面做一个选择。</p>
+      <button id="play" class="button" type="button" disabled>打这场比赛</button>
+      <div id="log" class="logbox" aria-live="polite"></div>
+    </section>
+
+    <section class="card" aria-labelledby="save-title">
+      <h2 id="save-title">存档</h2>
+      <p class="hint">
+        存在这台设备的浏览器里（<code>localStorage</code>）。清掉浏览器数据或换设备就没了 ——
+        这是纯静态方案的固有代价。将来要做云端存档或跨设备同步，就需要账号和数据库，
+        那时候才把后端补上（架构文档第八节）。
+      </p>
+      <div class="acts">
+        <button id="reset" class="button ghost" type="button">重新开始</button>
+      </div>
+      <p class="hint" id="saveinfo"></p>
+    </section>
+
+    <section class="card" aria-labelledby="native-title">
+      <h2 id="native-title">和完整版的关系</h2>
+      <p>
+        这个页面是<strong>玩法原型</strong>：数值、节奏、决策是否有趣，在这里验证最快 —— 改一行刷新就看。
+        完整版的画面、性能和平台上架走另一条工程线，两边是同一个设计的两种载体，不是重复劳动。
+      </p>
+      <p class="hint">
+        等原型验证出结论，再把确定的数值表搬进工程。所以 <code>../data/clubs.json</code> 是独立数据文件、
+        而不是写死在 JS 里 —— 就是为了能整份搬走。项目现状与设计见 <a href="../">介绍页</a>。
+      </p>
+    </section>
+  </main>
+
+  <footer class="wrap">© 2026 <a class="who" href="https://github.com/fanxiaodong96" rel="me noopener" target="_blank">fanxiaodong96</a> · 用 HTML 和 CSS 手工制作</footer>
+
+  <script src="store.js"></script>
+</body>
+</html>
