@@ -128,11 +128,99 @@ export function quickResult(home, away, opts = {}) {
 export function applyAftermath(club, played, opts) {
   const p = opts?.cfg?.player_model || {};
   const costWin = p.stamina_match_cost_win ?? 12;
-  const costLoss = p.stamina_match_cost_loss ?? 18;
+  const costLoss = p.stamina_match_cost_loss ?? 16;
   const won = played.winner === club.id;
   const cost = won ? costWin : costLoss;
 
   for (const pl of club.players) {
     pl.stamina = Math.max(p.min_stamina ?? 20, Math.min(100, pl.stamina - cost));
   }
+}
+
+/* ---------------- 无随机模式（审计与回归用） ---------------- */
+
+/**
+ * 实力直接决定结果，不消耗任何随机数。
+ *
+ * 与 simulateMatch 的差别只在**去掉噪声**：分差就是期望分差，
+ * 所以强队必胜、同实力必胜主队。这让整季的账目可以逐周精确验算 ——
+ * 有噪声时「本周该收多少」依赖比分，而比分依赖抽样。
+ *
+ * 平局处理：无噪声下同实力同体能会正好打平，直接 +1 判主队胜
+ * （模拟模式走加时抽样，这里不需要，因为不产生随机）。
+ */
+export function outcomeOf(home, away, opts = {}) {
+  const c = cfgOf(opts);
+  const sh = teamStrength(home, opts);
+  const sa = teamStrength(away, opts);
+  const margin = (sh - sa) * c.margin_scale + c.home_boost;
+  const total = c.possession_base * 2;
+
+  let hs = Math.round((total + margin) / 2);
+  let as = Math.round((total - margin) / 2);
+  hs = Math.max(52, Math.min(165, hs));
+  as = Math.max(52, Math.min(165, as));
+  if (hs === as) hs = as + 1;
+
+  return {
+    homeId: home.id, awayId: away.id,
+    homeScore: hs, awayScore: as,
+    winner: hs > as ? home.id : away.id,
+    overtime: false,
+    deterministic: true,
+    strengths: { home: +sh.toFixed(1), away: +sa.toFixed(1) },
+  };
+}
+
+/** 无随机的快速判定：只判胜负，比分用期望值。给批量算积分用。 */
+function quickOutcome(home, away, opts = {}) {
+  const c = cfgOf(opts);
+  const sh = teamStrength(home, opts);
+  const sa = teamStrength(away, opts);
+  const margin = (sh - sa) * c.margin_scale + c.home_boost;
+  const homeWins = margin >= 0;
+  const m = Math.max(1, Math.round(Math.abs(margin)));
+  return {
+    homeId: home.id, awayId: away.id,
+    homeScore: homeWins ? 100 + Math.ceil(m / 2) : 100 - Math.round(m / 2),
+    awayScore: homeWins ? 100 - Math.round(m / 2) : 100 + Math.ceil(m / 2),
+    winner: homeWins ? home.id : away.id,
+    quick: true,
+    deterministic: true,
+  };
+}
+
+/* ---------------- 唯一分发点 ---------------- */
+
+/**
+ * 按 opts 选模式。`opts.deterministic` 为真时走无随机路径，
+ * 并可被 `opts.scores["homeId|awayId"] = [hs, as]` 逐场覆盖。
+ *
+ * 覆盖钩子存在的理由：审计要验「已知比分下的账目」，
+ * 而 outcomeOf 的比分由实力推导，某些边界（加时、极端分差）需要手工指定。
+ */
+export function resolveMatch(home, away, opts = {}) {
+  const forced = opts.scores && opts.scores[`${home.id}|${away.id}`];
+  if (forced) {
+    const [hs, as] = forced;
+    return {
+      homeId: home.id, awayId: away.id, homeScore: hs, awayScore: as,
+      winner: hs > as ? home.id : away.id,
+      overtime: false, forced: true, deterministic: true,
+    };
+  }
+  return opts.deterministic ? outcomeOf(home, away, opts) : simulateMatch(home, away, opts);
+}
+
+export function resolveQuick(home, away, opts = {}) {
+  const forced = opts.scores && opts.scores[`${home.id}|${away.id}`];
+  if (forced) {
+    const [hs, as] = forced;
+    return {
+      homeId: home.id, awayId: away.id, homeScore: hs, awayScore: as,
+      winner: hs > as ? home.id : away.id,
+      quick: true, forced: true, deterministic: true,
+    };
+  }
+  return opts.deterministic ? quickOutcome(home, away, opts) : quickResult(home, away, opts);
 }

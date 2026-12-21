@@ -13,7 +13,7 @@
  * 不要传嵌套结构，那是上一版留下的坑（会静默算错）。
  */
 
-import { simulateMatch, quickResult, applyAftermath } from "./match.js";
+import { resolveMatch, resolveQuick, applyAftermath } from "./match.js";
 import { CLUBS_PER_LEAGUE, leaguesAt } from "./world.js";
 
 export const WIN_POINTS = 2;
@@ -117,6 +117,8 @@ export function standings(results, clubIds) {
  */
 export function playLeagueSeason(clubs, opts = {}) {
   const { seed = 0, key = "s", round = 0, detailed = false, cfg } = opts;
+  // 只透传影响结果模式的字段，不让 seed/key 被覆盖
+  const pass = { deterministic: opts.deterministic, scores: opts.scores };
   const ids = clubs.map((c) => c.id);
   const byId = new Map(clubs.map((c) => [c.id, c]));
   const schedule = doubleRoundRobin(ids);
@@ -127,9 +129,11 @@ export function playLeagueSeason(clubs, opts = {}) {
       const home = byId.get(fx.homeId);
       const away = byId.get(fx.awayId);
       if (!home || !away) continue;
+      // 把调用方的 opts 整体透传：deterministic / scores 若在这里漏掉，
+      // 无随机模式就只影响玩家联赛、其余 126 个联赛仍走模拟，积分榜会混入抽样噪声。
       const m = detailed
-        ? simulateMatch(home, away, { seed, cfg, key: `${key}-r${round}`, round: r })
-        : quickResult(home, away, { seed, cfg, key: `${key}-r${round}`, round: r });
+        ? resolveMatch(home, away, { seed, cfg, key: `${key}-r${round}`, round: r, ...pass })
+        : resolveQuick(home, away, { seed, cfg, key: `${key}-r${round}`, round: r, ...pass });
       results.push(m);
       if (detailed) { applyAftermath(home, m, opts); applyAftermath(away, m, opts); }
     }
@@ -218,7 +222,7 @@ export function playoffGroups(flat, opts = {}) {
       // 中立场：三队轮流当名义主队，谁也不占主场之利
       const fx = [[0, 1], [1, 2], [2, 0]];
       const results = fx.map(([i, j], idx) =>
-        simulateMatch(clubs[i], clubs[j], { seed, cfg, key: `po-${tier}-${g}`, round: idx })
+        resolveMatch(clubs[i], clubs[j], { seed, cfg, key: `po-${tier}-${g}`, round: idx, deterministic: opts.deterministic, scores: opts.scores })
       );
       const table = standings(results, clubs.map((c) => c.id));
 
@@ -322,8 +326,21 @@ export function verifyPyramid(nextMap, cfg) {
  * @param {(tier:number,league:number,slot:number)=>object|null} getClub 按需推导俱乐部（不要预先全量生成）
  * @param {Set<string>} detailedKeys 玩家关心的联赛（"tier-league"），这些逐场模拟
  */
+/**
+ * 127 个联赛全部打完 → 附加赛 → 重组。
+ *
+ * @param {(tier,league,slot)=>object|null} getClub 按需推导（不要预先全量生成）
+ * @param {Set<string>} detailedKeys 玩家关心的联赛，这些逐场模拟
+ * @param {Map<string,Array>} overrideTables 「历史口径」积分表，键为 "tier-league"
+ *
+ * ⚠️ overrideTables 是本轮审计逼出来的必要机制：玩家的 22 场已经作为快照存在
+ * save.myResults 里，而整个赛季里他的阵容变过（体能下降、签人、卖人、教练到期）。
+ * 若结算时把全部 22 场用**期末阵容**重算，等于事后改写玩家已经打完的赛季 ——
+ * 审计实测出现「历史口径第 1 名、结算口径第 2 名」的分歧。
+ * 对手之间没这个问题：他们整季阵容不变，重算必然等于当时结果。
+ */
 export function playFullPyramid(getClub, opts = {}) {
-  const { seed = 0, cfg, round = 0, detailedKeys = new Set() } = opts;
+  const { seed = 0, cfg, round = 0, detailedKeys = new Set(), overrideTables } = opts;
   const TIERS = cfg?.league?.tiers ?? 7;
 
   const flat = [];
@@ -336,8 +353,15 @@ export function playFullPyramid(getClub, opts = {}) {
         if (c) { clubs.push(c); clubById.set(c.id, c); }
       }
       if (clubs.length !== CLUBS_PER_LEAGUE) continue;
-      const detailed = detailedKeys.has(`${tier}-${lg}`);
-      const { table } = playLeagueSeason(clubs, { seed, cfg, round, detailed, key: `py${tier}-${lg}` });
+      const key = `${tier}-${lg}`;
+      // 有历史快照就用它，不再用期末阵容重算
+      const overridden = overrideTables && overrideTables.get(key);
+      if (overridden) { flat.push({ tier, league: lg, table: overridden, fromHistory: true }); continue; }
+      const detailed = detailedKeys.has(key);
+      const { table } = playLeagueSeason(clubs, {
+        seed, cfg, round, detailed, key: `py${tier}-${lg}`,
+        deterministic: opts.deterministic, scores: opts.scores,
+      });
       flat.push({ tier, league: lg, table });
     }
   }

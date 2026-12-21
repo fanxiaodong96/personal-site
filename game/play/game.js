@@ -21,7 +21,7 @@ import {
   tickLedger, emptyLedger, seasonsLeft, leavesAfterSeason, sellPrice, DEFAULT_YEARS, YEARS_OPTIONS,
 } from "./engine/contract.js";
 import { playLeagueSeason, playFullPyramid, doubleRoundRobin, standings, WIN_POINTS, LOSS_POINTS } from "./engine/season.js";
-import { simulateMatch } from "./engine/match.js";
+import { resolveMatch } from "./engine/match.js";
 import { MY_ID, MY_COORD, START_TIER, clubAt, coordOf, getClub, myLeagueCoords, createGame } from "./engine/account.js";
 import { derive, int, float } from "./engine/rng.js";
 import { COUNTRY_BY_ID } from "./engine/names.js";
@@ -112,10 +112,19 @@ export function startSeason(save, cfg) {
  *
  * 周薪在这里扣：经营游戏的钱必须跟着时间走，否则「攒钱」变成零成本。
  */
-export function playWeek(save, cfg) {
+/**
+ * 打一周。
+ *
+ * @param {object} opts 审计与测试注入点：
+ *   opts.deterministic —— 无随机：结果由实力直接决定，不抽样
+ *   opts.scores        —— { "homeId|awayId": [hs, as] } 逐场覆盖比分
+ * 默认两者都不启用，所以玩家路径与之前完全一致。
+ */
+export function playWeek(save, cfg, opts = {}) {
   if (save.season.phase !== "season") return { ok: false, why: "现在不是赛季中" };
   const fixtures = weekFixtures(save, cfg);
   if (!fixtures.length) return { ok: false, why: "本周没有比赛" };
+  const pass = { deterministic: !!opts.deterministic, scores: opts.scores };
 
   const clubById = new Map();
   for (const { tier, league, slot } of myLeagueCoords(save)) {
@@ -128,7 +137,7 @@ export function playWeek(save, cfg) {
     const home = clubById.get(fx.homeId);
     const away = clubById.get(fx.awayId);
     if (!home || !away) continue;
-    const m = simulateMatch(home, away, { seed: save.seed, cfg, key: `yr${save.season.year}`, round: save.season.week });
+    const m = resolveMatch(home, away, { seed: save.seed, cfg, key: `yr${save.season.year}`, round: save.season.week, ...pass });
     out.push(m);
     if (fx.isMine) save.myResults.push(m);
     // 体能变动只作用于可变的那家（我的俱乐部与发生过转会的队）
@@ -163,13 +172,15 @@ export function playWeek(save, cfg) {
   }
 
   save.season.week += 1;
+  // 本周决定已兑现，清空以便下周重新决定
+  save.plan = null;
   // 台账按周清理：过期冷却与太久以前的还价记录
   if (save.negotiations) {
     save.negotiations = tickLedger(save.negotiations, save.season.week,
       cfg?.contract?.negotiation?.cooldown_weeks ?? 1);
   }
-  pushLog(save, `第 ${save.season.week} 周打完：赞助 +${inc.sponsor} 万${inc.ticket ? `、门票 +${inc.ticket} 万（上座 ${inc.attendance} 万）` : "（客场无票房）"}、工资 -${wage} 万。`);
-  return { ok: true, results: out, week: save.season.week, wage, income: inc, mine, isWin, isHome };
+  pushLog(save, `第 ${save.season.week} 周打完：赞助 +${inc.sponsor} 万${inc.ticket ? `、门票 +${inc.ticket} 万（上座 ${inc.attendance} 万）` : "（客场无票房）"}、分成 +${inc.broadcast} 万、工资 -${wage} 万。`);
+  return { ok: true, results: out, week: save.season.week, wage, income: inc, mine, isWin, isHome, deterministic: pass.deterministic };
 }
 
 // 引擎函数在浏览器里由 app.js 注入；node 里直接 import
@@ -199,7 +210,7 @@ function recoverAll(club, cfg) {
 }
 
 /** 我的联赛当前积分表（用已存的结果 + 现算的对手结果拼出来） */
-export function myTable(save, cfg) {
+export function myTable(save, cfg, opts = {}) {
   const ids = myLeagueCoords(save).map(({ tier, league, slot }) => clubAt(save, tier, league, slot));
   const played = [...save.myResults];
 
@@ -207,7 +218,7 @@ export function myTable(save, cfg) {
   for (let w = 0; w < save.season.week; w++) {
     for (const fx of weekFixturesAt(save, cfg, w)) {
       if (fx.isMine) continue;
-      const m = matchFnById(save, cfg, fx, w);
+      const m = matchFnById(save, cfg, fx, w, { deterministic: !!opts.deterministic, scores: opts.scores });
       if (m) played.push(m);
     }
   }
@@ -220,7 +231,7 @@ function weekFixturesAt(save, cfg, w) {
   return sched[w].map((fx) => ({ homeId: fx.homeId, awayId: fx.awayId, isMine: fx.homeId === MY_ID || fx.awayId === MY_ID }));
 }
 
-function matchFnById(save, cfg, fx, w) {
+function matchFnById(save, cfg, fx, w, pass = {}) {
   const clubById = new Map();
   for (const { tier, league, slot } of myLeagueCoords(save)) {
     const c = getClub(save, cfg, tier, league, slot);
@@ -228,8 +239,10 @@ function matchFnById(save, cfg, fx, w) {
   }
   const home = clubById.get(fx.homeId), away = clubById.get(fx.awayId);
   if (!home || !away) return null;
-  return simulateMatch(home, away, { seed: save.seed, cfg, key: `yr${save.season.year}`, round: w });
+  return resolveMatch(home, away, { seed: save.seed, cfg, key: `yr${save.season.year}`, round: w, ...pass });
 }
+
+const PLAN_NAMES = { training: "加强训练", rest: "安排休整", scout: "派球探" };
 
 /* ---------------- 合同与转会谈判 ---------------- */
 
@@ -356,7 +369,23 @@ export function autoSetLineup(save, cfg) {
   return { ok: true, fit, ids: save.club.lineup };
 }
 
+/**
+ * 本周安排。一周只能做一次 —— 这是审计抓到的漏洞修复：
+ * 上一版可以同一周反复调用，连点 20 次休整就把全队体能刷到 100，
+ * 周次不动、不花钱、没有任何代价。体能本来是「练还是歇」的取舍杠杆，
+ * 能被免费刷满，这个取舍就不存在了。
+ *
+ * 代价对称性：训练 / 休整 / 球探都是「本周的决策」，决策必须稀缺才成立。
+ */
 export function setPlan(save, cfg, kind) {
+  // 「本周安排」只在赛季中有意义：季前根本没有「周」的概念，
+  // 允许它等于白送一次无比赛消耗的训练（startSeason 会清空 plan）。
+  if (save.season.phase !== "season") {
+    return { ok: false, why: "现在不是赛季中，没有「本周」可安排。" };
+  }
+  if (save.plan) {
+    return { ok: false, why: `本周已经安排了「${PLAN_NAMES[save.plan] || save.plan}」，一周只能做一次决定。` };
+  }
   const p = cfg?.player_model || {};
   // 训练对象 = 首发，而不是「技能前 5」：玩家想练谁，得先让他进首发。
   const starterIds = new Set(startersOf(save.club).ids);
@@ -495,11 +524,25 @@ export function sellPlayer(save, cfg, pid) {
  * 打完整个金字塔：我的联赛逐场（要看比分），其余 126 个联赛走快速路径。
  * 实测一季约 20–40ms，不会卡。
  */
-export function finishSeason(save, cfg) {
+/**
+ * 结算整季。opts.deterministic / opts.scores 会一路传到全金字塔的 127 个联赛
+ * 和 63 组附加赛 —— 漏任何一处，审计算出的名次就混着抽样噪声。
+ */
+export function finishSeason(save, cfg, opts = {}) {
   const getClubFn = (tier, league, slot) => getClub(save, cfg, tier, league, slot);
-  const detailed = new Set([`${save.club.tier}-${save.club.league}`]);
+  const myKey = `${save.club.tier}-${save.club.league}`;
+  const detailed = new Set([myKey]);
 
-  const res = playFullPyramid(getClubFn, { seed: save.seed, cfg, round: save.season.year, detailedKeys: detailed });
+  // 我的联赛用历史快照算出的表覆盖：22 场已经打完并记录，
+  // 而整个赛季里我的阵容变过（体能、签人、卖人、教练到期），
+  // 期末阵容重算等于事后改写玩家已经经历的赛季。
+  // 对手之间没这个问题：他们整季阵容不变，重算必然等于当时结果。
+  const override = new Map([[myKey, myTable(save, cfg, opts)]]);
+
+  const res = playFullPyramid(getClubFn, {
+    seed: save.seed, cfg, round: save.season.year, detailedKeys: detailed,
+    deterministic: !!opts.deterministic, scores: opts.scores, overrideTables: override,
+  });
   if (!res.check.ok) return { ok: false, why: "守恒校验失败：" + res.check.problems.join("; ") };
 
   // 我的联赛的最终表
