@@ -365,3 +365,35 @@ pre.code {
   .gtable th, .gtable td { padding: 7px 6px; }
   .gtab { padding: 6px 12px; font-size: .85rem; }
 }
+
+/* ---------- 排阵 ---------- */
+.fit {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 99px;
+  font-size: .78rem;
+  font-weight: 650;
+  background: #e7f4ec;
+  color: #1f7a4d;
+}
+.fit.near { background: #fdf0e3; color: #96561a; }
+.fit.far { background: #fbe3e0; color: #a3261f; }
+.fit.vacant { background: #eef2f8; color: var(--muted); }
+#g-lineup select {
+  max-width: 220px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: .8rem;
+}
+#g-lineup select:disabled { opacity: .4; }
+#g-lineup-msg { min-height: 1.4em; color: var(--accent); }
+#g-bench td:last-child { white-space: nowrap; }
+#g-bench td:last-child .sharebtn { margin-right: 4px; }
+
+@media (max-width: 600px) {
+  #g-lineup select { max-width: 130px; font-size: .75rem; }
+}

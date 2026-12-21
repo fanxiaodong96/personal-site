@@ -10,6 +10,7 @@
  */
 
 import * as G from "./game.js";
+import * as L from "./engine/lineup.js";
 import { COUNTRY_OPTIONS, regionsOf } from "./engine/names.js";
 import { MY_ID } from "./engine/account.js";
 
@@ -180,6 +181,13 @@ function enterGame() {
     render();
   });
 
+  $("g-auto").addEventListener("click", () => {
+    const r = G.autoSetLineup(save, CFG);
+    persist();
+    render();
+    lineupMsg(`已交回自动排阵，位置适配 ${(r.fit * 100).toFixed(0)}%`);
+  });
+
   $("g-copyseed").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(save.seed); $("g-copyseed").textContent = "已复制 ✓"; }
     catch (e) { $("g-copyseed").textContent = "复制失败，请手抄"; }
@@ -297,15 +305,73 @@ function renderWeek() {
 const PLAN_TEXT = { training: "本周已安排：加强训练", rest: "本周已安排：休整", scout: "本周已安排：派球探" };
 
 function renderSquad() {
-  const t = $("g-squad");
-  t.replaceChildren();
-  const five = new Set([...save.club.players].sort((a, b) => b.skill - a.skill).slice(0, 5).map((p) => p.id));
+  const { ids, fit } = L.startersOf(save.club);
+  $("g-fit").textContent = `${(fit * 100).toFixed(0)}%`;
+  $("g-fit").className = fit < 0.95 ? "danger" : "";
 
-  head(t, ["球员", "位置", "年龄", "技能", "体能", "潜力", "周薪", ""]);
-  for (const p of [...save.club.players].sort((a, b) => b.skill - a.skill)) {
+  const byId = new Map(save.club.players.map((p) => [p.id, p]));
+  const rep = L.lineupReport(save.club, save.club.lineup);
+
+  // --- 首发：每个位置槽一个下拉，候选按适配度降序 ---
+  const t = $("g-lineup");
+  t.replaceChildren();
+  head(t, ["位置槽", "首发球员", "本职", "技能", "体能", "适配", "换人"]);
+  rep.forEach((r, i) => {
     const tr = t.insertRow();
-    tr.className = five.has(p.id) ? "starter" : "";
-    cell(tr, p.name + (five.has(p.id) ? " ★" : ""));
+    cell(tr, r.slot);
+    cell(tr, r.name);
+    cell(tr, r.from || "—");
+    const p = byId.get(r.playerId);
+    cell(tr, p ? String(p.skill) : "—");
+    cell(tr, p ? bar(p.stamina) : "—");
+    const tdFit = tr.insertCell();
+    const fitTag = document.createElement("span");
+    fitTag.className = "fit " + r.kind;
+    fitTag.textContent = r.kind === "native" ? "本职" : r.kind === "near" ? "邻近顶替" : r.kind === "far" ? "跨位硬顶" : "空缺";
+    tdFit.appendChild(fitTag);
+
+    const td = tr.insertCell();
+    const sel = document.createElement("select");
+    sel.setAttribute("aria-label", `${r.slot} 位置的首发人选`);
+    const ph = document.createElement("option");
+    ph.value = "";
+    ph.textContent = "换成…";
+    sel.appendChild(ph);
+    for (const c of L.candidatesFor(save.club, r.slot)) {
+      if (ids.includes(c.id)) continue;              // 已经在首发的不重复列
+      const o = document.createElement("option");
+      o.value = c.id;
+      o.textContent = `${c.name}（${c.pos}→${r.slot} 适配 ${(c.fit * 100).toFixed(0)}% · 技能 ${c.skill} · 体能 ${Math.round(c.stamina)}）`;
+      sel.appendChild(o);
+    }
+    sel.disabled = sel.options.length <= 1;
+    sel.addEventListener("change", () => {
+      if (!sel.value) return;
+      const next = [...ids];
+      next[i] = sel.value;
+      const r2 = G.setLineup(save, CFG, next);
+      if (!r2.ok) { lineupMsg(r2.errors.join("；")); return; }
+      persist();
+      render();
+      lineupMsg(`已换人：${sel.options[sel.selectedIndex].text.split("（")[0]}`);
+    });
+    td.appendChild(sel);
+  });
+
+  // --- 替补：其余球员，可一键提上首个非本职的首发槽 ---
+  const bt = $("g-bench");
+  bt.replaceChildren();
+  head(bt, ["球员", "位置", "年龄", "技能", "体能", "潜力", "周薪", ""]);
+  const bench = save.club.players.filter((p) => !ids.includes(p.id)).sort((a, b) => b.skill - a.skill);
+  if (!bench.length) {
+    const tr = bt.insertRow();
+    const td = tr.insertCell();
+    td.colSpan = 8;
+    td.textContent = "没有替补。阵容只有 7 人时轮换空间很小 —— 深度本身就是资产。";
+  }
+  for (const p of bench) {
+    const tr = bt.insertRow();
+    cell(tr, p.name);
     cell(tr, p.pos);
     cell(tr, String(p.age));
     cell(tr, String(p.skill));
@@ -313,23 +379,53 @@ function renderSquad() {
     cell(tr, String(p.potential ?? "—"));
     cell(tr, `${p.salary} 万`);
     const td = tr.insertCell();
-    if (!five.has(p.id) && save.club.players.length > 5) {
-      const b = document.createElement("button");
-      b.className = "sharebtn";
-      b.type = "button";
-      b.textContent = "卖掉";
-      b.addEventListener("click", () => {
-        const r = G.sellPlayer(save, CFG, p.id);
-        if (!r.ok) { flash(r.why); return; }
+    const b = document.createElement("button");
+    b.className = "sharebtn";
+    b.type = "button";
+    b.textContent = "提上";
+    b.addEventListener("click", () => {
+      // 优先替换「同位置槽里的跨位者」，其次替换适配最低的首发
+      const worst = rep
+        .map((r, i) => ({ i, r }))
+        .filter((x) => x.r.kind !== "native")
+        .sort((a2, b2) => a2.r.fit - b2.r.fit)[0];
+      const target = worst ? worst.i : 0;
+      const next = [...ids];
+      next[target] = p.id;
+      const r2 = G.setLineup(save, CFG, next);
+      if (!r2.ok) { lineupMsg(r2.errors.join("；")); return; }
+      persist();
+      render();
+      lineupMsg(`${p.name} 顶替了 ${rep[target].slot} 位上的 ${rep[target].name}`);
+    });
+    td.appendChild(b);
+
+    if (save.club.players.length > 5) {
+      const sb = document.createElement("button");
+      sb.className = "sharebtn";
+      sb.type = "button";
+      sb.textContent = "卖掉";
+      sb.addEventListener("click", () => {
+        const r2 = G.sellPlayer(save, CFG, p.id);
+        if (!r2.ok) { lineupMsg(r2.why); return; }
         persist();
         render();
+        lineupMsg(`卖掉 ${p.name}，收回 ${r2.price} 万`);
       });
-      td.appendChild(b);
+      td.appendChild(sb);
     }
   }
 
+  // 首发球员也允许卖掉（卖掉后 lineup 会自愈补齐）
   $("g-coach").textContent =
     `${save.club.coach.name} · 加成 +${save.club.coach.bonus} · ${SPEC[save.club.coach.specialty] || save.club.coach.specialty} · 周薪 ${save.club.coach.salary} 万`;
+}
+
+function lineupMsg(text) {
+  const el = $("g-lineup-msg");
+  el.textContent = text;
+  clearTimeout(el._t);
+  el._t = setTimeout(() => (el.textContent = ""), 4000);
 }
 
 const SPEC = { offense: "进攻体系", defense: "防守体系", development: "球员培养", fitness: "体能训练" };
@@ -454,9 +550,15 @@ function head(t, cols) {
     tr.appendChild(th);
   }
 }
-function cell(tr, text) {
+/**
+ * 单元格：接受字符串或节点。
+ * 上一版只认 textContent，而排阵表往里塞 bar() 返回的元素，
+ * 于是渲染成 "[object HTMLSpanElement]" —— 只支持字符串就不该假装支持。
+ */
+function cell(tr, val) {
   const td = tr.insertCell();
-  td.textContent = text;
+  if (val instanceof Node) td.appendChild(val);
+  else td.textContent = String(val ?? "");
   return td;
 }
 function line(box, text, cls) {

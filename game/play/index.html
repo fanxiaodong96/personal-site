@@ -144,9 +144,23 @@
       <!-- 阵容 -->
       <div class="gpanel" data-panel="squad" hidden>
         <section class="card">
-          <h2>一线队</h2>
-          <p class="hint">前 5 名是首发（按技能自动取）。体能只扣首发，替补坐着恢复。</p>
-          <table class="gtable" id="g-squad"></table>
+          <h2>首发阵容</h2>
+          <p class="hint">
+            每个位置槽由你指定人选。<b>本职打本职满适配，隔一位顶替要扣分</b>——
+            让控卫去顶中锋，战力会实打实掉一截。适配度乘在全队战力上。
+          </p>
+          <p class="kv"><span>位置适配</span><strong id="g-fit">—</strong></p>
+          <table class="gtable" id="g-lineup"></table>
+          <div class="acts">
+            <button class="button ghost" type="button" id="g-auto">交回自动排阵</button>
+          </div>
+          <p class="hint" id="g-lineup-msg"></p>
+        </section>
+
+        <section class="card">
+          <h2>替补席</h2>
+          <p class="hint">坐着的人不消耗比赛体能，只吃每周自然恢复——所以轮休是真实的收益，不是安慰剂。</p>
+          <table class="gtable" id="g-bench"></table>
           <h3 class="h4" id="g-coach"></h3>
         </section>
       </div>
