@@ -1,0 +1,5 @@
+{
+  "type": "module",
+  "private": true,
+  "description": "篮球经理引擎目录：ES 模块作用域声明，让 .js 按 ESM 解析。不参与站点构建。"
+}

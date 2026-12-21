@@ -319,3 +319,49 @@ pre.code {
   .checklist li { flex-wrap: wrap; }
   .checklist .where { margin-left: 0; }
 }
+
+/* ---------- 篮球经理 · 游戏界面 ---------- */
+.ghead-top { display: flex; justify-content: space-between; gap: 22px; align-items: flex-start; flex-wrap: wrap; }
+.gstats { flex: none; min-width: 190px; }
+.gtabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 22px 0 14px; }
+.gtab {
+  padding: 8px 16px; border: 1px solid var(--line); border-radius: 99px;
+  background: #fff; color: var(--muted); font: inherit; font-size: .9rem; cursor: pointer;
+}
+.gtab:hover, .gtab:focus-visible { border-color: var(--accent); color: var(--accent); }
+.gtab.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 650; }
+.gpanel { display: grid; gap: 16px; }
+
+.regform { display: grid; gap: 4px; max-width: 560px; }
+#g-errors, #r-errors { white-space: pre-line; }
+
+.gtable { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.gtable th {
+  padding: 8px 10px; text-align: left; color: var(--muted); font-weight: 650;
+  border-bottom: 1px solid var(--line); font-size: .8rem; white-space: nowrap;
+}
+.gtable td { padding: 9px 10px; border-bottom: 1px solid #eef2f8; vertical-align: middle; }
+.gtable tr.starter td { background: #f7f9ff; }
+.gtable tr.me td { background: #edf1ff; font-weight: 650; }
+.gtable tr:last-child td { border-bottom: 0; }
+
+.bar { position: relative; display: inline-flex; align-items: center; gap: 6px; min-width: 74px; }
+.bar i {
+  position: absolute; inset: 0 auto 0 0; border-radius: 4px;
+  background: #cfe0c8; width: 60%;
+}
+.bar em { position: relative; font: inherit; font-variant-numeric: tabular-nums; padding-left: 2px; }
+.bar.low i { background: #f0d3c4; }
+
+.h4 { margin: 20px 0 4px; font-size: 1rem; color: var(--muted); font-weight: 650; }
+#g-week-results, #g-log, #g-others, #g-season-summary { display: grid; gap: 6px; }
+#g-season-summary p { margin: 0; padding: 10px 12px; border-radius: 9px; background: #f4f7fc; }
+#g-season-summary p.hint { background: transparent; color: var(--muted); padding: 2px 0; }
+
+@media (max-width: 600px) {
+  .ghead-top { flex-direction: column; gap: 12px; }
+  .gstats { min-width: 0; width: 100%; }
+  .gtable { font-size: .82rem; }
+  .gtable th, .gtable td { padding: 7px 6px; }
+  .gtab { padding: 6px 12px; font-size: .85rem; }
+}

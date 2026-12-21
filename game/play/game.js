@@ -1,0 +1,452 @@
+/**
+ * 游戏控制器：把引擎能力串成「一周一周过」的会话
+ *
+ * 职责边界：
+ *   engine/*   纯函数，不知道 localStorage，不做 IO
+ *   game.js    状态迁移 + 持久化（本文件）
+ *   app.js     DOM 渲染与事件
+ *
+ * 这样拆的用意：引擎可以被 node 脚本直接测试（scripts/test-engine.mjs 就是），
+ * 而渲染坏了不影响存档完整性。
+ */
+
+import { baseClub, clubId, leaguesAt, CLUBS_PER_LEAGUE, teamStrength, freeAgents, coachMarket, scoutRookie } from "./engine/world.js";
+import { playLeagueSeason, playFullPyramid, doubleRoundRobin, standings, WIN_POINTS, LOSS_POINTS } from "./engine/season.js";
+import { simulateMatch } from "./engine/match.js";
+import { MY_ID, MY_COORD, START_TIER, clubAt, coordOf, getClub, myLeagueCoords, createGame } from "./engine/account.js";
+import { derive, int, float } from "./engine/rng.js";
+import { COUNTRY_BY_ID } from "./engine/names.js";
+
+const KEY = "bbclub:save:v1";
+
+/* ---------------- 持久化 ---------------- */
+
+export const store = {
+  load() {
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (!raw) return null;
+      const s = JSON.parse(raw);
+      // 读出来一定要验形：用户改过 DevTools、或版本升级字段变了，
+      // 拿脏数据跑逻辑比没数据更难查。
+      if (!s || s.version !== 1 || !s.club || !s.seed || !s.alignment) return null;
+      return s;
+    } catch (e) {
+      return null;
+    }
+  },
+  save(s) {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(s));
+      return true;
+    } catch (e) {
+      return false; // 隐私模式或配额满；调用方必须告诉用户「这次没存上」
+    }
+  },
+  clear() { localStorage.removeItem(KEY); },
+};
+
+/* ---------------- 开局 ---------------- */
+
+export function begin(form, cfg) {
+  const r = createGame(form, form.seed || undefined, cfg);
+  if (!r.ok) return r;
+  r.save.overlay = {};
+  r.save.market = { week: -1 };
+  store.save(r.save);
+  return { ok: true, save: r.save };
+}
+
+/* ---------------- 我的联赛：逐周推进 ---------------- */
+
+/**
+ * 玩家联赛的赛程由 (seed, 年份) 决定，11 家对手是种子推导、不可变，
+ * 只有「我的」那家会变（训练、转会、体能）。所以：
+ *   - 对手之间的比赛可以纯靠重算得到（不占存档）
+ *   - 涉及我的比赛必须存下来（我的阵容已改变，重算会不一致）
+ *
+ * 这是种子化世界最省空间的存法。
+ */
+export function mySchedule(save, cfg) {
+  const ids = myLeagueCoords(save).map(({ tier, league, slot }) => clubAt(save, tier, league, slot));
+  return doubleRoundRobin(ids);
+}
+
+/** 第 week 周（0 基）的全部对阵 */
+export function weekFixtures(save, cfg) {
+  const sched = mySchedule(save, cfg);
+  const w = save.season.week;
+  if (w >= sched.length) return [];
+  return sched[w].map((fx) => ({
+    homeId: fx.homeId,
+    awayId: fx.awayId,
+    isMine: fx.homeId === MY_ID || fx.awayId === MY_ID,
+  }));
+}
+
+/** 开赛：从季前准备转入赛季。同时清掉上一季残留。 */
+export function startSeason(save, cfg) {
+  if (save.season.phase === "season") return { ok: false, why: "已经在赛季中" };
+  save.season.phase = "season";
+  save.season.week = 0;
+  save.myResults = [];
+  save.plan = null;
+  save.scout = null;
+  pushLog(save, `第 ${save.season.year} 季开赛（第 ${save.club.tier} 级第 ${save.club.league + 1} 联赛）。`);
+  return { ok: true };
+}
+
+/**
+ * 打本周：先打我的场（逐场模拟，有比分），再补齐对手之间的比赛。
+ * 对手之间的比分按 (seed, 年份, 周, 主, 客) 现算，不入库。
+ *
+ * 周薪在这里扣：经营游戏的钱必须跟着时间走，否则「攒钱」变成零成本。
+ */
+export function playWeek(save, cfg) {
+  if (save.season.phase !== "season") return { ok: false, why: "现在不是赛季中" };
+  const fixtures = weekFixtures(save, cfg);
+  if (!fixtures.length) return { ok: false, why: "本周没有比赛" };
+
+  const clubById = new Map();
+  for (const { tier, league, slot } of myLeagueCoords(save)) {
+    const c = getClub(save, cfg, tier, league, slot);
+    if (c) clubById.set(c.id, c);
+  }
+
+  const out = [];
+  for (const fx of fixtures) {
+    const home = clubById.get(fx.homeId);
+    const away = clubById.get(fx.awayId);
+    if (!home || !away) continue;
+    const m = simulateMatch(home, away, { seed: save.seed, cfg, key: `yr${save.season.year}`, round: save.season.week });
+    out.push(m);
+    if (fx.isMine) save.myResults.push(m);
+    // 体能变动只作用于可变的那家（我的俱乐部与发生过转会的队）
+    for (const c of [home, away]) {
+      if (c.id === MY_ID || save.overlay?.[c.id]) applyFatigue(c, m, cfg);
+    }
+  }
+
+  // 每周自然恢复：放在比赛之后，让「常规周」收支平衡
+  for (const c of clubById.values()) {
+    if (c.id === MY_ID || save.overlay?.[c.id]) recoverAll(c, cfg);
+  }
+
+  const wage = payWages(save, cfg);
+  const mine = out.find((m) => m.homeId === MY_ID || m.awayId === MY_ID);
+  let gate = 0;
+  if (mine) {
+    const fin = cfg?.finance || {};
+    // 门票随级别上浮：顶级观众多。指数用 (7 - tier)，使第 7 级恰为 1.0 倍，
+    // 与数值表里「第 7 级 11 胜 11 负收支平衡」的锚点对齐。
+    const step = fin.tier_income_step ?? 0.5;
+    const mult = 1 + (7 - save.club.tier) * step;
+    const base = mine.winner === MY_ID ? (fin.gate_income_win ?? 36) : (fin.gate_income_loss ?? 22);
+    gate = Math.round(base * mult);
+    save.club.money += gate;
+  }
+
+  save.season.week += 1;
+  pushLog(save, `第 ${save.season.week} 周打完：工资 -${wage} 万${gate ? `，门票 +${gate} 万` : ""}。`);
+  return { ok: true, results: out, week: save.season.week, wage, gate, mine };
+}
+
+// 引擎函数在浏览器里由 app.js 注入；node 里直接 import
+
+function applyFatigue(club, m, cfg) {
+  const p = cfg?.player_model || {};
+  const won = m.winner === club.id;
+  const cost = won ? (p.stamina_match_cost_win ?? 12) : (p.stamina_match_cost_loss ?? 16);
+  // 只有首发吃比赛疲劳：替补坐着就该歇着。
+  // 上一版对全队 7 人都扣、且没有自然恢复项，22 周后主力必然见底 ——
+  // 体能本来是用来制造「练还是歇」取舍的杠杆，结果变成无条件惩罚。
+  const n = p.starters ?? 5;
+  const starters = new Set([...club.players].sort((a, b) => b.skill - a.skill).slice(0, n).map((x) => x.id));
+  for (const pl of club.players) {
+    if (!starters.has(pl.id)) continue;
+    pl.stamina = Math.max(p.min_stamina ?? 20, Math.min(100, pl.stamina - cost));
+  }
+}
+
+/** 每周自然恢复：全员。这是基线，让常规周收支平衡。 */
+function recoverAll(club, cfg) {
+  const p = cfg?.player_model || {};
+  const rec = p.stamina_natural_recovery ?? 14;
+  for (const pl of club.players) pl.stamina = Math.min(100, pl.stamina + rec);
+}
+
+/** 我的联赛当前积分表（用已存的结果 + 现算的对手结果拼出来） */
+export function myTable(save, cfg) {
+  const ids = myLeagueCoords(save).map(({ tier, league, slot }) => clubAt(save, tier, league, slot));
+  const played = [...save.myResults];
+
+  // 补齐本周之前对手之间的比赛
+  for (let w = 0; w < save.season.week; w++) {
+    for (const fx of weekFixturesAt(save, cfg, w)) {
+      if (fx.isMine) continue;
+      const m = matchFnById(save, cfg, fx, w);
+      if (m) played.push(m);
+    }
+  }
+  return standings(played, ids);
+}
+
+function weekFixturesAt(save, cfg, w) {
+  const sched = mySchedule(save, cfg);
+  if (w >= sched.length) return [];
+  return sched[w].map((fx) => ({ homeId: fx.homeId, awayId: fx.awayId, isMine: fx.homeId === MY_ID || fx.awayId === MY_ID }));
+}
+
+function matchFnById(save, cfg, fx, w) {
+  const clubById = new Map();
+  for (const { tier, league, slot } of myLeagueCoords(save)) {
+    const c = getClub(save, cfg, tier, league, slot);
+    if (c) clubById.set(c.id, c);
+  }
+  const home = clubById.get(fx.homeId), away = clubById.get(fx.awayId);
+  if (!home || !away) return null;
+  return simulateMatch(home, away, { seed: save.seed, cfg, key: `yr${save.season.year}`, round: w });
+}
+
+/* ---------------- 周中安排 ---------------- */
+
+export function setPlan(save, cfg, kind) {
+  const p = cfg?.player_model || {};
+  const n = p.starters ?? 5;
+  const starterIds = new Set([...save.club.players].sort((a, b) => b.skill - a.skill).slice(0, n).map((x) => x.id));
+
+  if (kind === "training") {
+    const nx = derive(save.seed, "train", save.season.year, save.season.week);
+    for (const pl of save.club.players) {
+      if (!starterIds.has(pl.id)) continue;   // 替补不涨主力属性
+      pl.stamina = Math.max(p.min_stamina ?? 20, pl.stamina - (p.stamina_train_loss ?? 6));
+
+      // 成长按年龄分层。上一版不分年龄，于是一季 +8 点（一个级别的带差只有 7 点），
+      // 而种子推导的对手永不成长 —— 玩家靠「每周都练」就能碾碎整个级别。
+      // 现在：年青的进、当打之年的慢、老将倒退。训练值不值钱取决于阵中有没有年轻人，
+      // 这正好让「签新秀」和「留老将」成为真取舍。
+      const cap = Math.min(99, pl.potential ?? 99);
+      const age = pl.age ?? 24;
+      if (age <= 23 && pl.skill < cap) pl.skill = Math.min(cap, pl.skill + int(nx, 0, 2));
+      else if (age <= 26 && pl.skill < cap) pl.skill = Math.min(cap, pl.skill + int(nx, 0, 1));
+      else if (age <= 30) { /* 当打之年：基本不涨 */ }
+      else pl.skill = Math.max(20, pl.skill - int(nx, 0, 1));   // 31 岁以上：练得狠反而退
+    }
+    pushLog(save, "本周加强训练：年轻主力涨属性，老将反而透支（到潜力上限为止）。");
+  } else if (kind === "rest") {
+    for (const pl of save.club.players) pl.stamina = Math.min(100, pl.stamina + (p.stamina_rest_gain ?? 20));
+    pushLog(save, "本周休整：全员体能额外回血。");
+  } else if (kind === "scout") {
+    save.scout = scoutRookie(save.seed, save.season.week, save.club.tier);
+    pushLog(save, `球探发掘了一名新秀：${save.scout.name}（评分 ${save.scout.skill}、潜力 ${save.scout.potential}）。`);
+  } else return { ok: false, why: "未知的安排" };
+
+  save.plan = kind;
+  return { ok: true };
+}
+
+/** 接受本周新秀：花钱买潜力 */
+export function signRookie(save, cfg) {
+  const r = save.scout;
+  if (!r) return { ok: false, why: "本周没有新秀" };
+  if (save.club.money < r.price) return { ok: false, why: `资金不够（需要 ${r.price} 万）` };
+  if (save.club.players.length >= 12) return { ok: false, why: "阵容已满（12 人）" };
+
+  save.club.money -= r.price;
+  save.club.players.push({ ...r, id: `${MY_ID}-p${save.club.players.length}_${save.season.year}` });
+  save.scout = null;
+  pushLog(save, `签下新秀 ${r.name}，花 ${r.price} 万。`);
+  return { ok: true };
+}
+
+export function declineRookie(save) {
+  if (!save.scout) return { ok: false, why: "本周没有新秀" };
+  pushLog(save, `放弃了 ${save.scout.name}。`);
+  save.scout = null;
+  return { ok: true };
+}
+
+/* ---------------- 市场 ---------------- */
+
+export function marketList(save, cfg) {
+  const w = save.season.week + save.season.year * 100;
+  if (save.market.week !== w) {
+    save.market = {
+      week: w,
+      players: freeAgents(save.seed, w, cfg?.market?.free_agent_pool ?? 6),
+      coaches: coachMarket(save.seed, w, cfg?.coach_market?.pool ?? 4),
+    };
+  }
+  return save.market;
+}
+
+export function buyPlayer(save, cfg, faId) {
+  const list = marketList(save, cfg);
+  const fa = list.players.find((p) => p.id === faId);
+  if (!fa) return { ok: false, why: "这名球员已售出" };
+  if (save.club.money < fa.price) return { ok: false, why: `资金不够（需要 ${fa.price} 万）` };
+  if (save.club.players.length >= 12) return { ok: false, why: "阵容已满" };
+
+  save.club.money -= fa.price;
+  save.club.players.push({ ...fa, id: `${MY_ID}-buy${save.club.players.length}_${faId}` });
+  list.players = list.players.filter((p) => p.id !== faId);
+  pushLog(save, `签下自由球员 ${fa.name}，花 ${fa.price} 万。`);
+  return { ok: true };
+}
+
+export function hireCoach(save, cfg, coachId) {
+  const list = marketList(save, cfg);
+  const c = list.coaches.find((x) => x.id === coachId);
+  if (!c) return { ok: false, why: "这名教练已被聘用" };
+  if (save.club.money < c.price) return { ok: false, why: `资金不够（需要 ${c.price} 万）` };
+
+  const old = save.club.coach;
+  save.club.money -= c.price;
+  save.club.coach = { ...c, id: `${MY_ID}-coach` };
+  list.coaches = list.coaches.filter((x) => x.id !== coachId);
+  pushLog(save, `聘下 ${c.name}（加成 +${c.bonus}），换掉了 ${old?.name || "前任"}，花 ${c.price} 万。`);
+  return { ok: true };
+}
+
+export function sellPlayer(save, cfg, pid) {
+  const i = save.club.players.findIndex((p) => p.id === pid);
+  if (i < 0) return { ok: false, why: "没有这名球员" };
+  if (save.club.players.length <= 5) return { ok: false, why: "至少留 5 人才能凑出首发" };
+  const p = save.club.players[i];
+  const price = Math.round((p.skill * p.skill) / 42 * float(derive(save.seed, "sell", pid), 0.8, 1.1));
+  save.club.players.splice(i, 1);
+  save.club.money += price;
+  pushLog(save, `卖掉 ${p.name}，收回 ${price} 万。`);
+  return { ok: true, price };
+}
+
+/* ---------------- 赛季结算 ---------------- */
+
+/**
+ * 打完整个金字塔：我的联赛逐场（要看比分），其余 126 个联赛走快速路径。
+ * 实测一季约 20–40ms，不会卡。
+ */
+export function finishSeason(save, cfg) {
+  const getClubFn = (tier, league, slot) => getClub(save, cfg, tier, league, slot);
+  const detailed = new Set([`${save.club.tier}-${save.club.league}`]);
+
+  const res = playFullPyramid(getClubFn, { seed: save.seed, cfg, round: save.season.year, detailedKeys: detailed });
+  if (!res.check.ok) return { ok: false, why: "守恒校验失败：" + res.check.problems.join("; ") };
+
+  // 我的联赛的最终表
+  const mine = res.flat.find((f) => f.tier === save.club.tier && f.league === save.club.league);
+  const myTableFinal = mine?.table || [];
+  const myRank = myTableFinal.find((r) => r.id === MY_ID)?.rank ?? null;
+
+  // 财务：奖金按名次
+  const fin = cfg?.finance || {};
+  let bonus = 0;
+  if (myRank === 1) bonus += fin.promotion_bonus ?? 60;
+  if (save.club.tier === 1 && myRank === 1) bonus += fin.champion_bonus ?? 200;
+  save.club.money += bonus;
+
+  // 工资结算：一周一次已在 playWeek 里扣，这里收口
+  // 重组 alignment：把 next 的差异写回存档（只存与「身份即坐标」不同的部分）
+  const diff = {};
+  for (const [id, pos] of res.next) {
+    const key = `${pos.tier}-${pos.league}-${pos.slot}`;
+    const defaultId = id === MY_ID ? null : clubId(pos.tier, pos.league, pos.slot);
+    if (id === MY_ID) diff[key] = MY_ID;
+    else if (defaultId !== id) diff[key] = id;
+  }
+  save.alignment = diff;
+
+  // 更新我的坐标与各家 overlay（只更新接触过的，避免膨胀）
+  const myPos = res.next.get(MY_ID);
+  if (myPos) Object.assign(save.club, myPos);
+  for (const [id, pos] of res.next) {
+    if (save.overlay?.[id]) Object.assign(save.overlay[id], pos);
+  }
+
+  // 老化与退役：每季一处理。32 岁以上开始下滑，让「签年轻新秀」成为真策略
+  const aged = applyAging(save, cfg);
+
+  save.season = { year: save.season.year + 1, week: 0, phase: "pre" };
+  save.myResults = [];
+  save.scout = null;
+  save.plan = null;
+  pushLog(save, `第 ${save.season.year - 1} 季结束：第 ${myRank} 名${bonus ? `，奖金 ${bonus} 万` : ""}。${aged ? ` ${aged}` : ""}`);
+
+  return { ok: true, myRank, table: myTableFinal, pyramidCheck: res.check, groups: res.groups.length, bonus, aged };
+}
+
+/**
+ * 每季老化：长一岁，过 32 岁开始掉属性，到退休年龄离队。
+ *
+ * 只处理我的俱乐部（overlay 里的队）：种子推导的对手不老化也不训练，
+ * 他们的实力由出生级别决定。这是种子化世界的简化 —— 真要全员演化就得存全员，
+ * 而玩家实际只关心自己那 11 家对手同不同意。
+ */
+function applyAging(save, cfg) {
+  const a = cfg?.player_model?.aging || { start_age: 32, loss_min: 1, loss_max: 2, retire_age: 38 };
+  const notes = [];
+  const kept = [];
+  for (const pl of save.club.players) {
+    pl.age = (pl.age || 20) + 1;
+    if (pl.age >= (a.retire_age ?? 38)) { notes.push(`${pl.name} 退役`); continue; }
+    if (pl.age >= (a.start_age ?? 32)) {
+      const nx = derive(save.seed, "age", save.season.year, pl.id);
+      const loss = int(nx, a.loss_min ?? 1, a.loss_max ?? 2);
+      pl.skill = Math.max(20, pl.skill - loss);
+    }
+    kept.push(pl);
+  }
+  // 阵容被退役掏到不足 5 人时补青训：否则无法凑首发，赛季就跑不下去
+  while (kept.length < 5) {
+    const nx = derive(save.seed, "youth", save.season.year, kept.length);
+    const skill = int(nx, 34, 46);
+    kept.push({
+      id: `${MY_ID}-youth${kept.length}_${save.season.year}`,
+      name: `青训球员 ${kept.length + 1}`,
+      countryId: save.club.countryId,
+      pos: ["PG", "SG", "SF", "PF", "C"][kept.length % 5],
+      age: 19,
+      skill,
+      scoring: skill, playmaking: skill, defense: skill,
+      stamina: 90,
+      potential: Math.min(99, skill + int(nx, 12, 26)),
+      salary: 1,
+    });
+    notes.push("从青训补进一名球员");
+  }
+  save.club.players = kept;
+  return notes.join("；");
+}
+
+/* ---------------- 小工具 ---------------- */
+
+function pushLog(save, text) {
+  save.log = save.log || [];
+  save.log.unshift({ at: new Date().toISOString(), year: save.season.year, week: save.season.week, text });
+  if (save.log.length > 60) save.log.length = 60;
+}
+
+export function wageBill(save, cfg) {
+  const players = save.club.players.reduce((s, p) => s + p.salary, 0);
+  const coach = save.club.coach?.salary || 0;
+  return Math.round(players + coach);
+}
+
+export function payWages(save, cfg) {
+  const bill = wageBill(save, cfg);
+  save.club.money -= bill;
+  const floor = cfg?.finance?.bankruptcy_floor ?? -80;
+  if (save.club.money < floor) {
+    // 破产保护：卖掉最贵的球员，而不是让游戏死掉 —— 单人静态存档没有「重开」的余地
+    const sorted = [...save.club.players].sort((a, b) => b.salary - a.salary);
+    const victim = sorted[0];
+    if (victim && save.club.players.length > 5) {
+      save.club.players = save.club.players.filter((p) => p.id !== victim.id);
+      save.club.money += Math.round(victim.skill * 0.8);
+      pushLog(save, `资金见底，被迫卖掉 ${victim.name} 换 ${Math.round(victim.skill * 0.8)} 万。`);
+    }
+  }
+  return bill;
+}
+
+export { MY_ID, START_TIER, leaguesAt, CLUBS_PER_LEAGUE, teamStrength, COUNTRY_BY_ID, coordOf, clubAt, getClub, baseClub };

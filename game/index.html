@@ -42,10 +42,12 @@
       <section class="card" aria-labelledby="status-title">
         <h2 id="status-title">当前进度</h2>
         <ul class="checklist">
-          <li class="done">玩法原型：一周循环 + 五人轮换 + 体能/属性/资金三资源 <span class="where"><a href="proto/">可玩</a></span></li>
-          <li class="done">数值表独立成文件（<code>data/clubs.json</code>），验证完可整份搬进正式工程</li>
-          <li class="todo">转会市场、球员成长曲线 <span class="where">原型里排队</span></li>
-          <li class="todo">完整赛季、排名与季后赛 <span class="where">原型里排队</span></li>
+          <li class="done">完整玩法原型：建会、7 人 + 教练、市场、球探、22 轮联赛、7 级升降 <span class="where"><a href="play/">可玩</a></span></li>
+          <li class="done">引擎测试：39 项（赛程合法、整金字塔三季守恒、确定性、比赛方差）</li>
+          <li class="done">会话测试：65 项（注册、22 周、市场、结算、10 个种子各三季）</li>
+          <li class="todo">手动排轮换与位置约束 <span class="where">现在自动取技能前 5</span></li>
+          <li class="todo">转会费谈判与合同年限 <span class="where">现在是一次性买断</span></li>
+          <li class="todo">完整赛季赛程表、季后赛 <span class="where">现在只有附加赛</span></li>
           <li class="todo">画面、性能、平台上架 <span class="where">正式工程那条线</span></li>
         </ul>
         <p class="hint">两条线的分工：网页原型负责验证「好玩吗」，正式工程负责「做成产品」。同一套数值，避免两张皮。</p>
@@ -58,7 +60,17 @@
         不用装任何东西，浏览器里就能玩。它验证的是循环本身——没有画面包装，好看与否不参考。
         存档存在你自己的浏览器里，清掉浏览器数据会丢。
       </p>
-      <a class="button" href="proto/">进入可玩原型 →</a>
+      <a class="button" href="play/">进入完整原型 →</a>
+      <p class="hint">
+        包含：建俱乐部（用户名 / 邮箱 / 俱乐部名 / 国籍 / 地区）、7 名初始球员 + 主教练、
+        每周训练或休整或派球探、球员与教练市场、22 轮双循环联赛、
+        7 级 127 个联赛 1524 家俱乐部的升降级与附加赛。
+        全部在浏览器里跑，没得后端。
+      </p>
+      <p class="hint">
+        早期还有个更简单的 <a href="proto/">三步循环原型</a>（只有安排 / 比赛 / 结算），
+        它是验证「体能与属性这套取舍成不成立」的最小版本，现在留着当参照。
+      </p>
       <p class="hint">
         为什么原型敢放出来：全部计算在你自己的浏览器里跑，没有账号、不传任何数据、不需要后端。
         判据见 <a href="../docs/ARCHITECTURE.md">架构文档</a>第一节。

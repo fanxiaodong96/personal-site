@@ -1,0 +1,494 @@
+/**
+ * 篮球经理 · 界面层
+ *
+ * 只做三件事：取数值表、调控制器、画 DOM。不写任何游戏规则 ——
+ * 规则全在 engine/ 与 game.js 里，那两层能被 node 脚本直接测试
+ * （scripts/test-engine.mjs、scripts/test-game.mjs）。
+ *
+ * 渲染约定：所有文本用 textContent 写入，不用 innerHTML 拼。
+ * 球员名和俱乐部名来自用户输入，混进 innerHTML 就是 XSS。
+ */
+
+import * as G from "./game.js";
+import { COUNTRY_OPTIONS, regionsOf } from "./engine/names.js";
+import { MY_ID } from "./engine/account.js";
+
+const DATA = "../data/manager.json";
+const $ = (id) => document.getElementById(id);
+let CFG = null;
+let save = null;
+let tab = "week";
+
+/* ---------------- 启动 ---------------- */
+
+fetch(DATA, { cache: "no-store" })
+  .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`data ${r.status}`))))
+  .then((d) => {
+    CFG = d;
+    boot();
+  })
+  .catch((e) => {
+    $("view-register").hidden = false;
+    $("r-errors").textContent =
+      "读不到数值表 data/manager.json。如果是双击打开这个文件，请用本地服务器预览" +
+      "（fetch 在 file:// 下会被浏览器拦掉），或直接看已发布的地址。";
+    console.error(e);
+  });
+
+function boot() {
+  const existing = G.store.load();
+  if (existing) {
+    save = existing;
+    showResume(existing);
+  } else {
+    buildRegister();
+    $("view-register").hidden = false;
+  }
+}
+
+/* ---------------- 注册 ---------------- */
+
+function buildRegister() {
+  const sel = $("r-country");
+  sel.replaceChildren();
+  for (const c of COUNTRY_OPTIONS) {
+    const o = document.createElement("option");
+    o.value = c.id;
+    o.textContent = c.name;
+    sel.appendChild(o);
+  }
+  const fill = () => {
+    const rs = $("r-region");
+    rs.replaceChildren();
+    for (const r of regionsOf(sel.value)) {
+      const o = document.createElement("option");
+      o.value = r;
+      o.textContent = r;
+      rs.appendChild(o);
+    }
+  };
+  sel.addEventListener("change", fill);
+  fill();
+
+  $("r-go").addEventListener("click", () => {
+    const r = G.begin(
+      {
+        username: $("r-user").value,
+        email: $("r-email").value,
+        clubName: $("r-club").value,
+        countryId: sel.value,
+        region: $("r-region").value,
+      },
+      CFG
+    );
+    if (!r.ok) {
+      $("r-errors").textContent = r.errors.join("\n");
+      return;
+    }
+    save = r.save;
+    G.store.save(save);
+    enterGame();
+  });
+}
+
+function showResume(s) {
+  $("view-resume").hidden = false;
+  $("res-club").textContent = s.club.name;
+  $("res-info").textContent =
+    `第 ${s.season.year} 季 · 第 ${s.club.tier} 级 · ${s.club.players.length} 名球员 · 资金 ${s.club.money} 万`;
+  $("res-seed").textContent = `世界种子 ${pretty(s.seed)}（抄下来才能换设备恢复）`;
+  $("res-go").addEventListener("click", enterGame);
+  $("res-new").addEventListener("click", () => {
+    $("view-resume").hidden = true;
+    buildRegister();
+    $("view-register").hidden = false;
+  });
+}
+
+const pretty = (code) => String(code).replace(/(.{4})(?=.)/g, "$1-");
+
+/* ---------------- 主界面 ---------------- */
+
+function enterGame() {
+  $("view-register").hidden = true;
+  $("view-resume").hidden = true;
+  $("view-game").hidden = false;
+
+  document.querySelectorAll(".gtab").forEach((b) => {
+    b.addEventListener("click", () => {
+      tab = b.dataset.tab;
+      document.querySelectorAll(".gtab").forEach((x) => x.classList.toggle("on", x === b));
+      document.querySelectorAll(".gpanel").forEach((p) => (p.hidden = p.dataset.panel !== tab));
+      render();
+    });
+  });
+
+  document.querySelectorAll("[data-plan]").forEach((b) => {
+    b.addEventListener("click", () => {
+      const r = G.setPlan(save, CFG, b.dataset.plan);
+      if (!r.ok) { flash(r.why); return; }
+      persist();
+      render();
+    });
+  });
+
+  $("g-play").addEventListener("click", () => {
+    const r = G.playWeek(save, CFG);
+    if (!r.ok) { flash(r.why); return; }
+    persist();
+    render();
+    if (r.mine) prependResult(r.mine);
+  });
+
+  $("g-sign").addEventListener("click", () => {
+    const r = G.signRookie(save, CFG);
+    if (!r.ok) { flash(r.why); return; }
+    persist();
+    render();
+  });
+  $("g-decline").addEventListener("click", () => {
+    G.declineRookie(save);
+    persist();
+    render();
+  });
+
+  $("g-nextseason").addEventListener("click", () => {
+    const act = $("g-nextseason").dataset.act || "start";
+    if (act === "finish") {
+      const res = G.finishSeason(save, CFG);
+      if (!res.ok) { flash(res.why); return; }
+      const row = res.table.find((r) => r.id === MY_ID);
+      save.seasonDone = {
+        // finishSeason 已经把 year +1，所以刚结束的那季是 year - 1
+        year: save.season.year - 1,
+        myRank: res.myRank,
+        won: row?.won ?? 0,
+        lost: row?.lost ?? 0,
+        why: res.myRank === 1 ? "联赛第 1 名，升级" : res.myRank >= 11 ? "联赛第 " + res.myRank + " 名，降级" : "留级（第 10 名要去打附加赛）",
+        bonus: res.bonus,
+        aged: res.aged,
+        checkOk: res.pyramidCheck.ok,
+        groups: res.groups,
+      };
+      persist();
+      render();
+      return;
+    }
+    save.seasonDone = null;
+    G.startSeason(save, CFG);
+    persist();
+    render();
+  });
+
+  $("g-copyseed").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(save.seed); $("g-copyseed").textContent = "已复制 ✓"; }
+    catch (e) { $("g-copyseed").textContent = "复制失败，请手抄"; }
+    setTimeout(() => ($("g-copyseed").textContent = "复制种子"), 1600);
+  });
+
+  $("g-reset").addEventListener("click", () => {
+    if (!confirm("确定重新开始？当前存档会删掉，且无法恢复。")) return;
+    G.store.clear();
+    location.reload();
+  });
+
+  render();
+}
+
+function persist() {
+  const ok = G.store.save(save);
+  $("g-save").textContent = ok
+    ? `已存档 · ${new Date().toLocaleTimeString("zh-CN")}`
+    : "⚠️ 没能存上（浏览器限制或空间不足），刷新会丢这一周的进度";
+}
+
+function flash(msg) {
+  const el = $("g-plan-now");
+  el.textContent = msg;
+  el.classList.add("danger");
+  setTimeout(() => el.classList.remove("danger"), 2600);
+}
+
+/* ---------------- 渲染 ---------------- */
+
+function render() {
+  const c = save.club;
+  const tbl = G.myTable(save, CFG);
+  const me = tbl.find((r) => r.id === MY_ID);
+
+  $("g-club").textContent = c.name;
+  $("g-owner").textContent = `${save.account.username} · ${c.countryName} ${c.region} · 教练 ${c.coach.name}`;
+  $("g-league").textContent = `第 ${c.tier} 级 · 第 ${c.league + 1} 联赛`;
+  $("g-season").textContent = `第 ${save.season.year} 季 · 第 ${save.season.week}/22 周`;
+  $("g-money").textContent = `${c.money} 万`;
+  $("g-money").className = c.money < 0 ? "danger" : "";
+  $("g-wage").textContent = `${G.wageBill(save, CFG)} 万/周`;
+  $("g-record").textContent = me ? `${me.won} 胜 ${me.lost} 负` : "—";
+  $("g-rank").textContent = me ? `第 ${me.rank} 名` : "—";
+  $("g-seed").textContent = pretty(save.seed);
+
+  renderWeek();
+  renderSquad();
+  renderTable(tbl, me);
+  renderMarket();
+  renderLog();
+}
+
+function renderWeek() {
+  const seasonOver = save.season.week >= 22;
+  $("g-play").hidden = seasonOver;
+  document.querySelectorAll("[data-plan]").forEach((b) => (b.disabled = seasonOver));
+  $("g-seasonend").hidden = !seasonOver;
+
+  if (seasonOver) {
+    // 结算必须有显式入口：上一版把 finishSeason 放在 render() 里，而 render
+    // 会被切标签与每次操作反复调用 —— 等于反复结算同一季，每调一次
+    // 就往前推一年、重扣一次工资。现在它只在按钮上跑一次。
+    const box = $("g-season-summary");
+    box.replaceChildren();
+    if (!save.seasonDone) {
+      line(box, "22 周打完。点下面结算整季（全金字塔 127 个联赛一起算，约 40ms）。", "hint");
+      $("g-nextseason").textContent = "结算本赛季";
+      $("g-nextseason").dataset.act = "finish";
+      return;
+    }
+    const d = save.seasonDone;
+    const c = save.club;
+    line(box, `第 ${d.year} 季最终：第 ${d.myRank} 名（${d.won} 胜 ${d.lost} 负）`, "");
+    line(box, `${d.why} → 下季在第 ${c.tier} 级`, "");
+    line(box, `奖金 ${d.bonus} 万 · 资金 ${c.money} 万 · 阵容 ${c.players.length} 人`, "");
+    if (d.aged) line(box, d.aged, "hint");
+    line(box, `全金字塔守恒校验：${d.checkOk ? "通过" : "失败"} · ${d.groups} 组附加赛`, "hint");
+    $("g-nextseason").textContent = "开始新赛季 第 " + save.season.year + " 季";
+    $("g-nextseason").dataset.act = "start";
+    return;
+  }
+
+  const now = save.plan ? PLAN_TEXT[save.plan] : "还没安排本周";
+  $("g-plan-now").textContent = now;
+
+  // 对手
+  const fx = G.weekFixtures(save, CFG);
+  const mine = fx.find((f) => f.isMine);
+  const nextBox = $("g-next");
+  nextBox.replaceChildren();
+  if (mine) {
+    const oppId = mine.homeId === MY_ID ? mine.awayId : mine.homeId;
+    const opp = oppId === MY_ID ? null : clubNameById(oppId);
+    nextBox.textContent = `第 ${save.season.week + 1} 周：${mine.homeId === MY_ID ? "主场" : "客场"} vs ${opp}`;
+  } else {
+    nextBox.textContent = "本周没有我的比赛";
+  }
+
+  // 球探报告
+  const box = $("g-scoutbox");
+  box.hidden = !save.scout;
+  if (save.scout) {
+    const r = save.scout;
+    const inner = $("g-scout");
+    inner.replaceChildren();
+    line(inner, `${r.name} · ${r.age} 岁 · ${r.pos} · ${cnOf(r.countryId)}`, "");
+    line(inner, `当前评分 ${r.skill}，球探潜力评估 ${r.potential}（置信度 ${(r.report * 100).toFixed(0)}%）`, "hint");
+    line(inner, `签约金 ${r.price} 万 · 周薪 ${r.salary} 万`, "");
+    $("g-sign").disabled = save.club.money < r.price || save.club.players.length >= 12;
+  }
+}
+
+const PLAN_TEXT = { training: "本周已安排：加强训练", rest: "本周已安排：休整", scout: "本周已安排：派球探" };
+
+function renderSquad() {
+  const t = $("g-squad");
+  t.replaceChildren();
+  const five = new Set([...save.club.players].sort((a, b) => b.skill - a.skill).slice(0, 5).map((p) => p.id));
+
+  head(t, ["球员", "位置", "年龄", "技能", "体能", "潜力", "周薪", ""]);
+  for (const p of [...save.club.players].sort((a, b) => b.skill - a.skill)) {
+    const tr = t.insertRow();
+    tr.className = five.has(p.id) ? "starter" : "";
+    cell(tr, p.name + (five.has(p.id) ? " ★" : ""));
+    cell(tr, p.pos);
+    cell(tr, String(p.age));
+    cell(tr, String(p.skill));
+    cell(tr, bar(p.stamina));
+    cell(tr, String(p.potential ?? "—"));
+    cell(tr, `${p.salary} 万`);
+    const td = tr.insertCell();
+    if (!five.has(p.id) && save.club.players.length > 5) {
+      const b = document.createElement("button");
+      b.className = "sharebtn";
+      b.type = "button";
+      b.textContent = "卖掉";
+      b.addEventListener("click", () => {
+        const r = G.sellPlayer(save, CFG, p.id);
+        if (!r.ok) { flash(r.why); return; }
+        persist();
+        render();
+      });
+      td.appendChild(b);
+    }
+  }
+
+  $("g-coach").textContent =
+    `${save.club.coach.name} · 加成 +${save.club.coach.bonus} · ${SPEC[save.club.coach.specialty] || save.club.coach.specialty} · 周薪 ${save.club.coach.salary} 万`;
+}
+
+const SPEC = { offense: "进攻体系", defense: "防守体系", development: "球员培养", fitness: "体能训练" };
+
+function renderTable(tbl, me) {
+  $("g-table-title").textContent = `第 ${save.club.tier} 级第 ${save.club.league + 1} 联赛 · 积分榜`;
+  const t = $("g-table");
+  t.replaceChildren();
+  head(t, ["#", "俱乐部", "赛", "胜", "负", "积分", "得分", "失分", "净胜"]);
+  for (const r of tbl) {
+    const tr = t.insertRow();
+    if (r.id === MY_ID) tr.className = "me";
+    cell(tr, String(r.rank));
+    cell(tr, r.id === MY_ID ? save.club.name + " ←" : clubNameById(r.id));
+    cell(tr, String(r.played));
+    cell(tr, String(r.won));
+    cell(tr, String(r.lost));
+    cell(tr, String(r.pts));
+    cell(tr, String(r.pf));
+    cell(tr, String(r.pa));
+    cell(tr, (r.net > 0 ? "+" : "") + r.net);
+  }
+
+  // 本周其他对阵
+  const box = $("g-others");
+  box.replaceChildren();
+  const fx = G.weekFixtures(save, CFG);
+  for (const f of fx) {
+    if (f.isMine) continue;
+    line(box, `${clubNameById(f.homeId)} vs ${clubNameById(f.awayId)}`, "hint");
+  }
+}
+
+function renderMarket() {
+  const m = G.marketList(save, CFG);
+
+  const fa = $("g-fa");
+  fa.replaceChildren();
+  head(fa, ["球员", "位置", "年龄", "技能", "潜力", "周薪", "转会费", ""]);
+  for (const p of m.players) {
+    const tr = fa.insertRow();
+    cell(tr, `${p.name} · ${cnOf(p.countryId)}`);
+    cell(tr, p.pos);
+    cell(tr, String(p.age));
+    cell(tr, String(p.skill));
+    cell(tr, String(p.potential));
+    cell(tr, `${p.salary} 万`);
+    cell(tr, `${p.price} 万`);
+    const td = tr.insertCell();
+    const b = document.createElement("button");
+    b.className = "sharebtn";
+    b.type = "button";
+    b.textContent = "签";
+    b.disabled = save.club.money < p.price || save.club.players.length >= 12;
+    b.addEventListener("click", () => {
+      const r = G.buyPlayer(save, CFG, p.id);
+      if (!r.ok) { flash(r.why); return; }
+      persist();
+      render();
+    });
+    td.appendChild(b);
+  }
+
+  const cm = $("g-cm");
+  cm.replaceChildren();
+  head(cm, ["教练", "加成", "专长", "年龄", "周薪", "聘用费", ""]);
+  for (const c of m.coaches) {
+    const tr = cm.insertRow();
+    cell(tr, `${c.name} · ${cnOf(c.countryId)}`);
+    cell(tr, `+${c.bonus}`);
+    cell(tr, SPEC[c.specialty] || c.specialty);
+    cell(tr, String(c.age));
+    cell(tr, `${c.salary} 万`);
+    cell(tr, `${c.price} 万`);
+    const td = tr.insertCell();
+    const b = document.createElement("button");
+    b.className = "sharebtn";
+    b.type = "button";
+    b.textContent = "聘";
+    b.disabled = save.club.money < c.price;
+    b.addEventListener("click", () => {
+      const r = G.hireCoach(save, CFG, c.id);
+      if (!r.ok) { flash(r.why); return; }
+      persist();
+      render();
+    });
+    td.appendChild(b);
+  }
+}
+
+function renderLog() {
+  const box = $("g-log");
+  box.replaceChildren();
+  for (const l of save.log || []) {
+    const p = document.createElement("p");
+    p.textContent = `第 ${l.year} 季 第 ${l.week} 周 · ${l.text}`;
+    box.appendChild(p);
+  }
+  if (!box.children.length) line(box, "还没有记事", "hint");
+}
+
+function prependResult(m) {
+  const box = $("g-week-results");
+  const p = document.createElement("p");
+  const mine = m.homeId === MY_ID || m.awayId === MY_ID;
+  const myScore = m.homeId === MY_ID ? m.homeScore : m.awayScore;
+  const oppScore = m.homeId === MY_ID ? m.awayScore : m.homeScore;
+  const oppName = m.homeId === MY_ID ? clubNameById(m.awayId) : clubNameById(m.homeId);
+  p.className = myScore > oppScore ? "win" : "lose";
+  p.textContent = `第 ${save.season.week} 周 ${myScore} : ${oppScore} ${oppName} ${myScore > oppScore ? "胜" : "负"}${m.overtime ? "（加时）" : ""}`;
+  box.prepend(p);
+  if (box.children.length > 24) box.lastChild.remove();
+}
+
+/* ---------------- DOM 小工具（全部 textContent，不拼 HTML） ---------------- */
+
+function head(t, cols) {
+  const tr = t.createTHead().insertRow();
+  for (const c of cols) {
+    const th = document.createElement("th");
+    th.textContent = c;
+    tr.appendChild(th);
+  }
+}
+function cell(tr, text) {
+  const td = tr.insertCell();
+  td.textContent = text;
+  return td;
+}
+function line(box, text, cls) {
+  const p = document.createElement("p");
+  if (cls) p.className = cls;
+  p.textContent = text;
+  box.appendChild(p);
+  return p;
+}
+function bar(v) {
+  const wrap = document.createElement("span");
+  wrap.className = "bar" + (v < 55 ? " low" : "");
+  const fill = document.createElement("i");
+  fill.style.width = Math.max(4, Math.min(100, v)) + "%";
+  const txt = document.createElement("em");
+  txt.textContent = String(Math.round(v));
+  wrap.append(fill, txt);
+  return wrap;
+}
+
+/** 把坐标 id 换成可读的俱乐部名（按需推导，不占内存） */
+function clubNameById(id) {
+  if (id === MY_ID) return save.club.name;
+  const c = G.getClub(save, CFG, ...coordsFromId(id));
+  return c ? c.name : id;
+}
+function coordsFromId(id) {
+  const p = /^t(\d+)-l(\d+)-c(\d+)$/.exec(id);
+  if (p) return [+p[1], +p[2], +p[3]];
+  const pos = G.coordOf(save, id);
+  return pos ? [pos.tier, pos.league, pos.slot] : [7, 0, 0];
+}
+function cnOf(id) {
+  return (G.COUNTRY_BY_ID[id] || {}).name || id;
+}

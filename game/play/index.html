@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="篮球经理：从第 7 级起步，经营一支球队穿过 127 个联赛、1524 家俱乐部组成的金字塔。">
+  <link rel="stylesheet" href="../../style.css">
+  <title>篮球经理 · 可玩原型 · fanxiaodong.org</title>
+</head>
+<body>
+  <header class="wrap">
+    <nav aria-label="主导航">
+      <a class="brand" href="../../index.html">我的小站</a>
+      <ul>
+        <li><a href="../../index.html">首页</a></li>
+        <li><a href="../" aria-current="page">篮球经理</a></li>
+        <li><a href="../../english/">英语实践</a></li>
+        <li><a href="../../shares/">发布</a></li>
+        <li><a href="../../logs.html">开发日志</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main class="wrap page">
+    <p class="crumb"><a href="../">← 项目介绍</a></p>
+
+    <!-- 注册 / 读档 -->
+    <section id="view-register" class="card" hidden>
+      <div class="eyebrow">新建俱乐部</div>
+      <h1>从第 7 级开始</h1>
+      <p class="lead">1524 家俱乐部组成的金字塔，你从最底下一级打起。每周决定练什么、歇不歇、签不签新秀。</p>
+
+      <div class="notice">
+        <strong>这是本地存档。</strong>
+        账号存在这台设备的浏览器里，<b>种子就是你的世界本身</b> —— 抄下来才能换设备恢复，
+        丢了就真的没了。v1 不发验证邮件：那需要后端和密钥，密钥不能放进浏览器。
+        原理见 <a href="../../docs/ARCHITECTURE.md">架构文档</a>第一节。
+      </div>
+
+      <div class="regform">
+        <label class="field">
+          <span>用户名（2–20 字）</span>
+          <input id="r-user" type="text" maxlength="20" placeholder="你的称呼">
+        </label>
+        <label class="field">
+          <span>邮箱（仅作联系标识，不发验证）</span>
+          <input id="r-email" type="email" maxlength="60" placeholder="name@example.com">
+        </label>
+        <label class="field">
+          <span>俱乐部名称（2–24 字）</span>
+          <input id="r-club" type="text" maxlength="24" placeholder="例如：港口城青年">
+        </label>
+        <div class="row2">
+          <label class="field">
+            <span>国籍</span>
+            <select id="r-country"></select>
+          </label>
+          <label class="field">
+            <span>地区</span>
+            <select id="r-region"></select>
+          </label>
+        </div>
+        <p id="r-errors" class="danger" aria-live="polite"></p>
+        <button id="r-go" class="button" type="button">创建俱乐部并开始</button>
+      </div>
+    </section>
+
+    <!-- 已有存档时的入口 -->
+    <section id="view-resume" class="card" hidden>
+      <div class="eyebrow">检测到本地存档</div>
+      <h1 id="res-club">—</h1>
+      <p class="lead" id="res-info">—</p>
+      <div class="acts">
+        <button id="res-go" class="button" type="button">继续执教</button>
+        <button id="res-new" class="button ghost" type="button">另起一家</button>
+      </div>
+      <p class="hint" id="res-seed"></p>
+    </section>
+
+    <!-- 游戏主界面 -->
+    <section id="view-game" hidden>
+      <div class="ghead card">
+        <div class="ghead-top">
+          <div>
+            <div class="eyebrow" id="g-league">—</div>
+            <h1 id="g-club">—</h1>
+            <p class="hint" id="g-owner">—</p>
+          </div>
+          <div class="gstats">
+            <p class="kv"><span>赛季</span><strong id="g-season">—</strong></p>
+            <p class="kv"><span>资金</span><strong id="g-money">—</strong></p>
+            <p class="kv"><span>周薪</span><strong id="g-wage">—</strong></p>
+            <p class="kv"><span>战绩</span><strong id="g-record">—</strong></p>
+            <p class="kv"><span>排名</span><strong id="g-rank">—</strong></p>
+          </div>
+        </div>
+        <p class="hint" id="g-save"></p>
+      </div>
+
+      <div class="gtabs" role="tablist">
+        <button class="gtab on" data-tab="week" type="button" role="tab">本周</button>
+        <button class="gtab" data-tab="squad" type="button" role="tab">阵容</button>
+        <button class="gtab" data-tab="table" type="button" role="tab">积分榜</button>
+        <button class="gtab" data-tab="market" type="button" role="tab">市场</button>
+        <button class="gtab" data-tab="log" type="button" role="tab">记事</button>
+      </div>
+
+      <!-- 本周 -->
+      <div class="gpanel" data-panel="week">
+        <section class="card">
+          <h2>本周安排</h2>
+          <p class="hint">体能决定战力，训练涨属性但透支。年轻球员涨得快，31 岁以上反而退步 —— 练谁、歇谁是决策。</p>
+          <div class="acts" id="g-plans">
+            <button class="button" type="button" data-plan="training">加强训练</button>
+            <button class="button ghost" type="button" data-plan="rest">安排休整</button>
+            <button class="button ghost" type="button" data-plan="scout">派球探</button>
+          </div>
+          <p class="hint" id="g-plan-now">—</p>
+        </section>
+
+        <section class="card" id="g-scoutbox" hidden>
+          <h2>球探报告</h2>
+          <div id="g-scout"></div>
+          <div class="acts">
+            <button class="button" type="button" id="g-sign">签下</button>
+            <button class="button ghost" type="button" id="g-decline">放弃</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>本周比赛</h2>
+          <p class="hint" id="g-next">—</p>
+          <button class="button" type="button" id="g-play">打这场比赛</button>
+          <div id="g-week-results" class="logbox"></div>
+        </section>
+
+        <section class="card" id="g-seasonend" hidden>
+          <h2>赛季结束</h2>
+          <div id="g-season-summary"></div>
+          <button class="button" type="button" id="g-nextseason">开始新赛季</button>
+        </section>
+      </div>
+
+      <!-- 阵容 -->
+      <div class="gpanel" data-panel="squad" hidden>
+        <section class="card">
+          <h2>一线队</h2>
+          <p class="hint">前 5 名是首发（按技能自动取）。体能只扣首发，替补坐着恢复。</p>
+          <table class="gtable" id="g-squad"></table>
+          <h3 class="h4" id="g-coach"></h3>
+        </section>
+      </div>
+
+      <!-- 积分榜 -->
+      <div class="gpanel" data-panel="table" hidden>
+        <section class="card">
+          <h2 id="g-table-title">积分榜</h2>
+          <p class="hint">22 轮双循环。排名依据：积分 → 净胜分 → 相互战绩 → 总得分。<b>第 1 名升级，第 11、12 名降级</b>；第 10 名去打附加赛。</p>
+          <table class="gtable" id="g-table"></table>
+        </section>
+        <section class="card">
+          <h2>本周其他对阵</h2>
+          <div id="g-others" class="logbox"></div>
+        </section>
+      </div>
+
+      <!-- 市场 -->
+      <div class="gpanel" data-panel="market" hidden>
+        <section class="card">
+          <h2>自由球员</h2>
+          <p class="hint">每周换一批，由种子推导 —— 同一周任何时候打开都是同一个人，不会刷新重抽。</p>
+          <table class="gtable" id="g-fa"></table>
+        </section>
+        <section class="card">
+          <h2>教练市场</h2>
+          <p class="hint">教练加成计入战力的 25%。换帅要花钱，且前任薪水不会自动退。</p>
+          <table class="gtable" id="g-cm"></table>
+        </section>
+      </div>
+
+      <!-- 记事 -->
+      <div class="gpanel" data-panel="log" hidden>
+        <section class="card">
+          <h2>俱乐部记事</h2>
+          <div id="g-log" class="logbox"></div>
+        </section>
+        <section class="card">
+          <h2>存档与备份</h2>
+          <p class="hint">种子是你的世界本身。抄下来，换设备时用它重建同一个世界。</p>
+          <p class="kv"><span>世界种子</span><strong id="g-seed">—</strong></p>
+          <div class="acts">
+            <button class="button ghost" type="button" id="g-copyseed">复制种子</button>
+            <button class="button ghost" type="button" id="g-reset">重新开始</button>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap">© 2026 <a class="who" href="https://github.com/fanxiaodong96" rel="me noopener" target="_blank">fanxiaodong96</a> · 用 HTML 和 CSS 手工制作</footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

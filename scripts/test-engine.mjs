@@ -1,0 +1,247 @@
+/**
+ * 篮球经理引擎测试
+ *
+ * 跑法：node scripts/test-engine.mjs
+ *
+ * 重点验的不是「有没有报错」，而是三件会静默烂掉的事：
+ *   1. 赛程合法性（每对相遇两次、主客各 11、一轮一场）
+ *   2. 金字塔守恒（每级队伍数永远 = 12 × 2^(tier-1)）
+ *   3. 确定性（同 seed 重算得到同一结果 —— 种子化世界的命门）
+ */
+
+import { roundRobin, doubleRoundRobin, standings, playLeagueSeason, playFullPyramid, verifyPyramid } from "../game/play/engine/season.js";
+import { baseClub, clubId, leaguesAt, CLUBS_PER_LEAGUE, TOTAL_CLUBS, teamStrength } from "../game/play/engine/world.js";
+
+const CFG = { league: { tiers: 7 }, match: { home_boost: 3.5, possession_base: 100, noise_sd: 9, strength_weight_skill: 0.75, strength_weight_coach: 0.25, stamina_floor: 0.6, stamina_span: 0.4 }, player_model: { min_stamina: 20, stamina_match_cost_win: 12, stamina_match_cost_loss: 18 } };
+
+let pass = 0, fail = 0;
+function check(name, cond, detail = "") {
+  if (cond) { pass++; console.log(`  ✅ ${name}`); }
+  else { fail++; console.log(`  ⛔ ${name}${detail ? " → " + detail : ""}`); }
+}
+
+/* ---------------- 1. 赛程 ---------------- */
+console.log("\n【赛程】12 队双循环");
+{
+  const ids = Array.from({ length: 12 }, (_, i) => `c${i}`);
+  const rr = roundRobin(ids);
+  const dr = doubleRoundRobin(ids);
+
+  check("单循环 11 轮", rr.length === 11, `实际 ${rr.length}`);
+  check("双循环 22 轮", dr.length === 22, `实际 ${dr.length}`);
+  check("每轮 6 场", dr.every((r) => r.length === 6));
+
+  // 每队每轮恰好一场
+  const perRoundOk = dr.every((round) => {
+    const seen = new Set();
+    for (const m of round) { if (seen.has(m.homeId) || seen.has(m.awayId)) return false; seen.add(m.homeId); seen.add(m.awayId); }
+    return seen.size === 12;
+  });
+  check("每队每轮恰好一场", perRoundOk);
+
+  // 任意两队相遇恰好两次，且主客各一次
+  const meet = new Map();
+  for (const round of dr) for (const m of round) {
+    const k = [m.homeId, m.awayId].sort().join("|");
+    meet.set(k, (meet.get(k) || 0) + 1);
+  }
+  const pairCount = 12 * 11 / 2;
+  check("配对数 = 66", meet.size === pairCount, `实际 ${meet.size}`);
+  check("每对相遇恰好 2 次", [...meet.values()].every((v) => v === 2));
+
+  const hw = new Map();
+  for (const round of dr) for (const m of round) hw.set(m.homeId, (hw.get(m.homeId) || 0) + 1);
+  check("每队主场恰好 11 场", [...hw.values()].every((v) => v === 11), JSON.stringify([...hw.entries()].filter(([, v]) => v !== 11)));
+}
+
+/* ---------------- 2. 排名 ---------------- */
+console.log("\n【排名】同分依净胜分、相互战绩、id 兜底");
+{
+  const rows = standings([
+    { homeId: "a", awayId: "b", homeScore: 100, awayScore: 90, winner: "a" },
+    { homeId: "b", awayId: "a", homeScore: 95, awayScore: 90, winner: "b" },
+  ], ["a", "b"]);
+  check("同积分同净胜分时比相互战绩", rows[0].id === "a", `第一是 ${rows[0].id}`);
+
+  const rows2 = standings([], ["z", "a", "m"]);
+  check("无比赛时按 id 字典序（确定性兜底）", rows2.map((r) => r.id).join(",") === "a,m,z", rows2.map((r) => r.id).join(","));
+  check("rank 从 1 开始连续", rows2.every((r, i) => r.rank === i + 1));
+}
+
+/* ---------------- 3. 世界推导 ---------------- */
+console.log("\n【世界】种子化推导与确定性");
+{
+  const SEED = "test-seed-42";
+  const c = baseClub(SEED, 7, 0, 0);
+  check("俱乐部有 7 名球员 + 1 名教练", c.players.length === 7 && !!c.coach);
+  check("五个位置都覆盖", new Set(c.players.map((p) => p.pos)).size === 5, [...new Set(c.players.map((p) => p.pos))].join("/"));
+
+  const c2 = baseClub(SEED, 7, 0, 0);
+  check("同 seed 同坐标重算完全一致", JSON.stringify(c) === JSON.stringify(c2));
+
+  const c3 = baseClub(SEED, 7, 0, 1);
+  check("换 slot 得到不同俱乐部", c3.name !== c.name && JSON.stringify(c3.players) !== JSON.stringify(c.players));
+
+  const c4 = baseClub("other-seed", 7, 0, 0);
+  check("换 seed 得到不同俱乐部", c4.name !== c.name);
+
+  // 实力随级别递减：第 1 级平均应显著高于第 7 级
+  const avg = (t) => {
+    let s = 0, n = 0;
+    for (let lg = 0; lg < Math.min(leaguesAt(t), 4); lg++) for (let sl = 0; sl < 12; sl++) {
+      s += baseClub(SEED, t, lg, sl).players.reduce((x, p) => x + p.skill, 0) / 7; n++;
+    }
+    return s / n;
+  };
+  const a1 = avg(1), a7 = avg(7);
+  check(`第 1 级强于第 7 级（${a1.toFixed(1)} vs ${a7.toFixed(1)}）`, a1 > a7 + 10);
+
+  check("金字塔总俱乐部数 = 1524", TOTAL_CLUBS === 1524, `实际 ${TOTAL_CLUBS}`);
+  check("各级联赛数 = 2^(tier-1)", [1, 2, 3, 4, 5, 6, 7].map(leaguesAt).join(",") === "1,2,4,8,16,32,64");
+
+  // 重名检查：1524 家里允许少量重复，但不能大面积撞名
+  const names = new Set();
+  for (let t = 1; t <= 7; t++) for (let lg = 0; lg < leaguesAt(t); lg++) for (let sl = 0; sl < 12; sl++) names.add(baseClub(SEED, t, lg, sl).name);
+  check(`1524 家中名字去重后 ≥ 1400（实际 ${names.size}）`, names.size >= 1400);
+}
+
+/* ---------------- 4. 金字塔守恒 ---------------- */
+console.log("\n【守恒】整金字塔多赛季");
+{
+  const SEED = "pyramid-test";
+
+  /**
+   * 世界状态：alignment 把坐标映射到 clubId；clubs 惰性实体化。
+   * 关键：club 一旦按「出生坐标」推导就固定身份，之后只换位置不改阵容 ——
+   * 否则升级后重新推导会得到完全不同的球员。
+   */
+  function makeWorld() {
+    const clubs = new Map();
+    let alignment = new Map();
+    for (let t = 1; t <= 7; t++) for (let lg = 0; lg < leaguesAt(t); lg++) for (let sl = 0; sl < 12; sl++) {
+      alignment.set(`${t}-${lg}-${sl}`, clubId(t, lg, sl));
+    }
+    const getClub = (tier, lg, slot) => {
+      const id = alignment.get(`${tier}-${lg}-${slot}`);
+      if (!id) return null;
+      if (!clubs.has(id)) {
+        const p = /^t(\d+)-l(\d+)-c(\d+)$/.exec(id);
+        clubs.set(id, baseClub(SEED, +p[1], +p[2], +p[3])); // 用出生坐标推导
+      }
+      return clubs.get(id);
+    };
+    return { getClub, clubs, setAlignment: (m) => { alignment = m; } };
+  }
+
+  function applyNext(world, next, cfg) {
+    const al = new Map();
+    for (const [id, pos] of next) al.set(`${pos.tier}-${pos.league}-${pos.slot}`, id);
+    world.setAlignment(al);
+  }
+
+  const world = makeWorld();
+  let seasonsOk = true, detail = "";
+
+  for (let season = 1; season <= 3; season++) {
+    const t0 = Date.now();
+    const res = playFullPyramid(world.getClub, { seed: SEED, cfg: CFG, round: season });
+    const ms = Date.now() - t0;
+
+    const ok = res.check.ok;
+    check(`第 ${season} 季守恒（${ms}ms）`, ok, res.check.problems.join("; "));
+    if (!ok) { seasonsOk = false; detail = res.check.problems.join("; "); break; }
+
+    if (season === 1) {
+      console.log(`     各级队伍数: ${res.check.counts.join(",")}`);
+      check("第 1 季附加赛组数 = 1+2+4+8+16+32 = 63", res.groups.length === 63, `实际 ${res.groups.length}`);
+      check("每组恰好 3 队 3 场", res.groups.every((g) => g.entries.length === 3 && g.results.length === 3));
+      check("每组恰好 1 个晋级名额", res.groups.every((g) => g.winners.length === 1 && g.others.length === 2));
+      check("全部 1524 队都有下赛季坐标", res.next.size === 1524, `实际 ${res.next.size}`);
+      check("坐标无重复占用", new Set([...res.next.values()].map((p) => `${p.tier}-${p.league}-${p.slot}`)).size === 1524);
+    }
+    applyNext(world, res.next, CFG);
+  }
+
+  // 确定性：同 seed 的世界重跑一季，结果必须逐字节相同
+  if (seasonsOk) {
+    const w2 = makeWorld();
+    const r2 = playFullPyramid(w2.getClub, { seed: SEED, cfg: CFG, round: 1 });
+    const w3 = makeWorld();
+    const r3 = playFullPyramid(w3.getClub, { seed: SEED, cfg: CFG, round: 1 });
+    const sig = (r) => [...r.next.entries()].sort().map(([k, v]) => `${k}:${v.tier}${v.league}${v.slot}`).join("|");
+    check("同 seed 重算得到完全相同的重组结果", sig(r2) === sig(r3));
+
+    const r2b = playFullPyramid(makeWorld().getClub, { seed: SEED, cfg: CFG, round: 1 });
+    check("不同 seed 得到不同结果", sig(playFullPyramid(makeWorld().getClub, { seed: "seed-B", cfg: CFG, round: 1 })) !== sig(r2b));
+  }
+}
+
+/* ---------------- 5. 比赛模型合理性 ---------------- */
+console.log("\n【比赛】方差、主场与实力差的效果");
+{
+  const SEED = "match-test";
+  const { simulateMatch } = await import("../game/play/engine/match.js");
+
+  // 同实力探针：同一套阵容复制两份，只换 id。
+  // 此时胜负只由「主场 + 噪声」决定，是量方差最干净的尺子。
+  // （上一版拿 tier 4 相邻两家当「实力接近」，但同级内实力差可到 25 点，
+  //  尺子本身就是歪的 —— 报的 89% 胜率是测试前提错，不是模型错。）
+  const a = baseClub(SEED, 4, 3, 0);
+  const b = { ...structuredClone(a), id: "clone-b", players: a.players.map((p) => ({ ...p, id: "clone-b-" + p.id })) };
+  const mid = baseClub(SEED, 4, 3, 1);
+  // 跨级悬殊：第 1 级对第 7 级，近乎一边倒是合理的
+  const top = baseClub(SEED, 1, 0, 0);
+  const bot = baseClub(SEED, 7, 0, 0);
+
+  function winRate(home, away, n = 800) {
+    let w = 0;
+    for (let i = 0; i < n; i++) {
+      const m = simulateMatch(home, away, { seed: SEED, cfg: CFG, key: `w${i}`, round: 0 });
+      if (m.winner === home.id) w++;
+    }
+    return w / n;
+  }
+
+  const eq = winRate(a, b);
+  check(`同实力时主队胜率 55–75%（实际 ${(eq * 100).toFixed(1)}%，只该吃主场）`, eq > 0.55 && eq < 0.75);
+  check("客队能赢：冷门存在", eq < 0.999);
+
+  // 主场优势：同一对球队换主客，主队胜率应抬升（同实力对最纯粹）
+  const homeA = winRate(a, b);
+  const homeAsAway = 1 - winRate(b, a);
+  check(`主场优势可见（a 主场 ${(homeA * 100).toFixed(1)}% vs a 客场 ${(homeAsAway * 100).toFixed(1)}%）`, homeA > homeAsAway);
+
+  // 单调性：实力差越大，强队胜率越高
+  const rSmall = winRate({ ...top, id: "m-top" }, mid);
+  const rBig = winRate({ ...top, id: "m-top2" }, bot);
+  check(`实力差越大胜率越高（小差 ${(rSmall * 100).toFixed(0)}% ≤ 大差 ${(rBig * 100).toFixed(0)}%）`, rBig >= rSmall);
+
+  const gap = rBig;
+  check(`悬殊对局强队 ≥ 90%（实际 ${(gap * 100).toFixed(1)}%）`, gap >= 0.9);
+
+  // 同一场反复重算必须一致（种子化世界的命门）
+  const one = simulateMatch(a, b, { seed: SEED, cfg: CFG, key: "fixed", round: 3 });
+  const two = simulateMatch(a, b, { seed: SEED, cfg: CFG, key: "fixed", round: 3 });
+  check("同一场比赛重算比分一致", one.homeScore === two.homeScore && one.awayScore === two.awayScore);
+
+  // 比分区间与无平局
+  const scores = [];
+  let tie = 0;
+  for (let i = 0; i < 400; i++) {
+    const m = simulateMatch(a, b, { seed: SEED, cfg: CFG, key: `s${i}` });
+    scores.push(m.homeScore, m.awayScore);
+    if (m.homeScore === m.awayScore) tie++;
+  }
+  check("比分落在 52–165", Math.min(...scores) >= 52 && Math.max(...scores) <= 165, `${Math.min(...scores)}–${Math.max(...scores)}`);
+  check("无平局", tie === 0, `${tie} 场平局`);
+
+  // 体能下降会削弱球队
+  const tired = JSON.parse(JSON.stringify(a));
+  tired.players.forEach((p) => (p.stamina = 30));
+  check("体能低则战力下降", teamStrength(tired, { cfg: CFG }) < teamStrength(a, { cfg: CFG }));
+  const tiredRate = winRate(tired, b);
+  check(`体能满 vs 体能空差距明显（满 ${(eq * 100).toFixed(0)}% → 疲 ${tiredRate === 0 ? "0" : (tiredRate * 100).toFixed(0)}%）`, tiredRate < eq);
+}
+
+console.log(`\n${fail === 0 ? "✅ 全部通过" : "⛔ 有失败"}：${pass} 通过 / ${fail} 失败`);
+process.exit(fail === 0 ? 0 : 1);
