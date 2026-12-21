@@ -330,6 +330,70 @@ export function negotiatePreview(save, cfg, entity, opts = {}) {
 /* ---------------- 周中安排 ---------------- */
 
 /**
+ * 造一名青训球员。修B 的关键：两处调用（到期补位 expireContracts、退役补位 applyAging）
+ * 共用这一个函数与同一组参数。
+ *
+ * 上一版是两份结构相同的代码、两个不同的技能区间（32–44 与 34–46）——
+ * 那种重复正是 docs/DECISION-scout.md 点名的双重定义：改一处忘另一处，
+ * 就会出现「到期补 7 人、退役补 5 人」的不一致，而且不报错。
+ *
+ * @param {object} save 存档（取 seed / countryId / 当前阵容规模）
+ * @param {number} year 结算年份（派生随机用，保证确定性可重放）
+ * @param {number} index 在阵容中的序号，参与随机派生
+ */
+function makeYouthPlayer(save, year, index, cfg) {
+  const f = cfg?.finance || {};
+  const lo = Array.isArray(f.youth_skill) ? f.youth_skill : [44, 56];
+  const span = Array.isArray(f.youth_potential_span) ? f.youth_potential_span : [14, 30];
+  const divisor = f.youth_salary_divisor ?? 420;
+  const yrs = Math.max(1, f.youth_contract_years ?? 3);
+  // id 必须全局唯一，所以用单调计数器而不是「当前阵容规模」。
+  //
+  // 上一版用 index = players.length 拼 id（`youth${index}_${year}`），
+  // 而 applyAging 与 expireContracts 在同一季各补一次位、用的又是同一个 year ——
+  // 于是生成两个完全相同的 id。实测第 3 季起阵容里就出现重复 id，后果是连锁的：
+  //   · normalizeLineup 的去重把「两个不同的人」当一个 → lineup 掉到 4 人
+  //   · filter(p => p.id !== victim.id) 一次删掉两个人 → 阵容规模意外缩水
+  // 这类碰撞不报错，只在几季之后以「首发凑不满」的形式暴露出来。
+  save.youthSeq = (save.youthSeq || 0) + 1;
+  const uid = save.youthSeq;
+  // 青训周薪对折：自家培养的球员不该按市场价付薪。
+  // 实测弱队（球迷跌到地板 1.1）周收入约 12 万，而 7 人 × 技能 44–56 按市场价是 42 万/周，
+  // 结构性赤字 30 万/周 = 660 万/季 —— 光靠破产保护卖人根本堵不住，
+  // 而且卖人会触发上一轮那个加速退化回路。
+  const disc = f.youth_wage_discount ?? 0.5;
+
+  // 随机派生也用 uid：同一季两次补位若还用同一个 index，
+  // 会连技能、潜力都生成得一模一样（看起来像「复制人」）
+  const nx = derive(save.seed, "youth", uid);
+  const skill = int(nx, lo[0], lo[1]);
+  const salary = Math.max(1, Math.round((skill * skill) / divisor * disc));
+  return {
+    id: `${MY_ID}-youth${uid}`,
+    name: `青训球员 ${uid}`,
+    countryId: save.club.countryId,
+    pos: POSITIONS[index % 5],
+    age: 19,
+    skill,
+    scoring: skill, playmaking: skill, defense: skill,
+    stamina: 90,
+    potential: Math.min(99, skill + int(nx, span[0], span[1])),
+    // 薪水按技能推导，不给象征价：上一版免费青训造成「签一年约→到期走人→免费青训顶位」的套利
+    salary,
+    // 青训也走合同，否则 wageBill 里会出现「有合同 / 无合同」两套薪资口径。
+    // 年限不能是 1：上一版青训 1 年约，补进来下一季末就到期走人，
+    // 阵容永远在换血（实测第 3 季青训占 7/7，每季末走 6–10 人）。
+    contract: makeContract(salary, yrs, year + 1, {}, cfg),
+  };
+}
+
+/** 补位目标人数：首发 5 人 + 替补，让轮换有空间。不足 5 人时赛季开不了。 */
+function youthTarget(cfg) {
+  const t = cfg?.finance?.youth_target;
+  return Math.max(5, typeof t === "number" ? t : 7);
+}
+
+/**
  * 阵容变动后收拾 lineup：剔除已不存在的球员、不足 5 人则用自动排阵补齐。
  *
  * 必要性：卖掉、退役、签新秀都会让存档里的 lineup 残留失效 id。
@@ -646,29 +710,14 @@ function expireContracts(save, cfg) {
     save.club.coach = null;
   }
 
-  // 到期掏空到不足 5 人时补青训，否则凑不出首发、赛季无法开
-  while (save.club.players.length < 5) {
-    const nx = derive(save.seed, "youth", year, save.club.players.length);
-    const skill = int(nx, 32, 44);
-    const y = {
-      id: `${MY_ID}-youth${save.club.players.length}_${year}`,
-      name: `青训球员 ${save.club.players.length + 1}`,
-      countryId: save.club.countryId,
-      pos: POSITIONS[save.club.players.length % 5],
-      age: 19,
-      skill,
-      scoring: skill, playmaking: skill, defense: skill,
-      stamina: 90,
-      potential: Math.min(99, skill + int(nx, 14, 30)),
-      // 青训薪水按技能推导，不再给 1 万象征价。
-      // 上一版免费青训造成了套利：签一年约 → 到期走人 → 用免费青训顶位，
-      // 缩编到 5 人的队伍周薪暴跌而收入只掉一点，「摆烂 + 缩编」反而赚钱。
-      // 见 docs/GAME-DESIGN.md 第八节「套利与堵法」。
-      salary: Math.max(1, Math.round((skill * skill) / (cfg?.finance?.youth_salary_divisor ?? 420))),
-      contract: makeContract(Math.max(1, Math.round((skill * skill) / (cfg?.finance?.youth_salary_divisor ?? 420))), 1, year + 1, {}, cfg),
-    };
-    save.club.players.push(y);
-    left.push("从青训补进一名球员（阵容不足 5 人，无法凑首发）");
+  // 到期掏空后补青训到目标人数（修B：7 人 = 首发 5 + 替补 2）。
+  // 上一版只补到 5 人、不留替补，实测三季内首发技能 48.4 → 38.8、年龄全 19，
+  // 任何策略都滑到联赛垫底 —— 见 docs/DECISION-scout.md。
+  const target = youthTarget(cfg);
+  while (save.club.players.length < target) {
+    const i = save.club.players.length;
+    save.club.players.push(makeYouthPlayer(save, year, i, cfg));
+    left.push(`从青训补进一名球员（阵容 ${i + 1}/${target}）`);
   }
 
   touchLineup(save);
@@ -696,24 +745,12 @@ function applyAging(save, cfg) {
     }
     kept.push(pl);
   }
-  // 阵容被退役掏到不足 5 人时补青训：否则无法凑首发，赛季就跑不下去
-  while (kept.length < 5) {
-    const nx = derive(save.seed, "youth", save.season.year, kept.length);
-    const skill = int(nx, 34, 46);
-    kept.push({
-      id: `${MY_ID}-youth${kept.length}_${save.season.year}`,
-      name: `青训球员 ${kept.length + 1}`,
-      countryId: save.club.countryId,
-      pos: POSITIONS[kept.length % 5],
-      age: 19,
-      skill,
-      scoring: skill, playmaking: skill, defense: skill,
-      stamina: 90,
-      potential: Math.min(99, skill + int(nx, 12, 26)),
-      salary: Math.max(1, Math.round((skill * skill) / (cfg?.finance?.youth_salary_divisor ?? 420))),
-      // 青训也走合同，否则 wageBill 里会出现「有合同 / 无合同」两套薪资口径
-      contract: makeContract(Math.max(1, Math.round((skill * skill) / (cfg?.finance?.youth_salary_divisor ?? 420))), 1, save.season.year + 1, {}, cfg),
-    });
+  // 退役掏空后补青训：与 expireContracts 共用同一个函数、同一组参数。
+  // 上一版这里是 34–46、那里是 32–44，两份结构相同的代码各写一个区间 ——
+  // 改一处忘另一处就会「到期补 7 人、退役补 5 人」，而且不报错。
+  const yt = youthTarget(cfg);
+  while (kept.length < yt) {
+    kept.push(makeYouthPlayer(save, save.season.year, kept.length, cfg));
     notes.push("从青训补进一名球员");
   }
   save.club.players = kept;
@@ -750,14 +787,31 @@ export function payWages(save, cfg) {
   const bill = wageBill(save, cfg);
   save.club.money -= bill;
   const floor = cfg?.finance?.bankruptcy_floor ?? -80;
-  if (save.club.money < floor) {
-    // 破产保护：卖掉最贵的球员，而不是让游戏死掉 —— 单人静态存档没有「重开」的余地
-    const sorted = [...save.club.players].sort((a, b) => b.salary - a.salary);
-    const victim = sorted[0];
+  if (save.club.money < floor && save.club.players.length > 5) {
+    // 破产保护卖谁：卖**最弱的替补**，不是最贵的球星。
+    //
+    // 上一版按 salary 降序取第一个，而薪水由技能推导，所以「最贵」=「最强」= 当家球星。
+    // 于是形成加速退化回路：资金紧张 → 卖掉最强 → 更弱 → 输球 → 奖金与门票更少 → 再卖。
+    // 实测 4 季里被破产保护卖掉 3 人，阵容永远在 7→5→补 7→再卖 5 之间打转，
+    // 修B 补进来的人全部被这个回路吃掉（见 docs/DECISION-scout.md 的落地修正）。
+    //
+    // 现在的选择规则：先排除首发（动了首发赛季就打不了），再取技能最低者。
+    // 代价依然真实 —— 缺钱会掉深度，但深度掉了球队还能竞争，不会一路滑到底。
+    const starters = new Set(startersOf(save.club).ids);
+    const bench = save.club.players.filter((p) => !starters.has(p.id));
+    const victim = (bench.length ? bench : save.club.players)
+      .slice()
+      .sort((a, b) => (a.skill - b.skill) || (a.salary - b.salary) || (a.id < b.id ? -1 : 1))[0];
     if (victim && save.club.players.length > 5) {
       save.club.players = save.club.players.filter((p) => p.id !== victim.id);
-      save.club.money += Math.round(victim.skill * 0.8);
-      pushLog(save, `资金见底，被迫卖掉 ${victim.name} 换 ${Math.round(victim.skill * 0.8)} 万。`);
+      // 阵容变动后必须收拾 lineup —— 这是第 5 处改阵容的出口，上一版漏了它：
+      // 破产保护卖掉球员后 lineup 仍留着失效 id，存档里就带着脏数据，
+      // 虽然 startersOf 读取时会自愈，但「算的时候修」不等于「存的是干净的」。
+      touchLineup(save);
+      // 甩卖价：低于市场价（市场按 skill²/38 算），这是缺钱的真实代价
+      const price = Math.max(1, Math.round(victim.skill * (cfg?.finance?.distress_sale_k ?? 0.9)));
+      save.club.money += price;
+      pushLog(save, `资金见底，被迫卖掉替补 ${victim.name}（技能 ${victim.skill}）换 ${price} 万。`);
     }
   }
   return bill;

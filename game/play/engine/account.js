@@ -160,6 +160,10 @@ export function createGame(form, seedCode, cfg) {
       club,
       alignment,
       season: { year: 1, week: 0, phase: "pre" }, // pre → season → playoff → off
+      // 青训球员 id 的单调计数器：每次生成 +1，保证全局唯一。
+      // 上一版用「当前阵容规模」拼 id，同一季内 applyAging 与 expireContracts
+      // 各补一次位就会生成两个相同 id 的「复制人」，进而 lineup 掉到 4 人。
+      youthSeq: 0,
       myResults: [],      // 玩家联赛已完成的场次（含比分，因为我的阵容会变，不能纯靠重算）
       scout: null,        // 本周发掘的新秀
       log: [],
