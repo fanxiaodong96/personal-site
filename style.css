@@ -397,3 +397,47 @@ pre.code {
 @media (max-width: 600px) {
   #g-lineup select { max-width: 130px; font-size: .75rem; }
 }
+
+/* ---------- 合同与谈判 ---------- */
+.neg { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.neg select, .neg input {
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: .8rem;
+}
+.neg select { min-width: 168px; }
+.neg input { width: 78px; font-variant-numeric: tabular-nums; }
+.neg select:focus-visible, .neg input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.neginfo {
+  flex: 1 1 160px;
+  min-width: 140px;
+  font-size: .78rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.neginfo.hi { color: #1f7a4d; }
+.neginfo.mid { color: #96561a; }
+.neginfo.lo { color: #a3261f; }
+.neg .button { padding: 5px 12px; font-size: .8rem; margin-top: 0; }
+
+.ct {
+  display: inline-block;
+  font-size: .78rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.ct.expiring { color: #96561a; font-weight: 650; }
+
+#g-fa td:last-child, #g-cm td:last-child { min-width: 240px; }
+#g-fa tr, #g-cm tr { vertical-align: middle; }
+
+@media (max-width: 600px) {
+  .neg { flex-direction: column; align-items: stretch; }
+  .neg select, .neg input { min-width: 0; width: 100%; box-sizing: border-box; }
+  .neginfo { min-width: 0; }
+  #g-fa td:last-child, #g-cm td:last-child { min-width: 0; }
+}

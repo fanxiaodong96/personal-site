@@ -11,6 +11,7 @@
 
 import * as G from "./game.js";
 import * as L from "./engine/lineup.js";
+import * as K from "./engine/contract.js";
 import { COUNTRY_OPTIONS, regionsOf } from "./engine/names.js";
 import { MY_ID } from "./engine/account.js";
 
@@ -141,12 +142,6 @@ function enterGame() {
     if (r.mine) prependResult(r.mine);
   });
 
-  $("g-sign").addEventListener("click", () => {
-    const r = G.signRookie(save, CFG);
-    if (!r.ok) { flash(r.why); return; }
-    persist();
-    render();
-  });
   $("g-decline").addEventListener("click", () => {
     G.declineRookie(save);
     persist();
@@ -225,7 +220,9 @@ function render() {
   const me = tbl.find((r) => r.id === MY_ID);
 
   $("g-club").textContent = c.name;
-  $("g-owner").textContent = `${save.account.username} · ${c.countryName} ${c.region} · 教练 ${c.coach.name}`;
+  $("g-owner").textContent =
+    `${save.account.username} · ${c.countryName} ${c.region} · ` +
+    (c.coach ? `教练 ${c.coach.name}` : "无教练（去市场聘一位，否则战力少 25% 权重）");
   $("g-league").textContent = `第 ${c.tier} 级 · 第 ${c.league + 1} 联赛`;
   $("g-season").textContent = `第 ${save.season.year} 季 · 第 ${save.season.week}/22 周`;
   $("g-money").textContent = `${c.money} 万`;
@@ -298,7 +295,13 @@ function renderWeek() {
     line(inner, `${r.name} · ${r.age} 岁 · ${r.pos} · ${cnOf(r.countryId)}`, "");
     line(inner, `当前评分 ${r.skill}，球探潜力评估 ${r.potential}（置信度 ${(r.report * 100).toFixed(0)}%）`, "hint");
     line(inner, `签约金 ${r.price} 万 · 周薪 ${r.salary} 万`, "");
-    $("g-sign").disabled = save.club.money < r.price || save.club.players.length >= 12;
+    const slot = $("g-sign-slot");
+    slot.replaceChildren();
+    slot.appendChild(negotiateRow(r, {
+      label: "谈妥并签下",
+      onSign: (o) => G.signRookie(save, CFG, o),
+    }));
+    if (save.club.players.length >= 12) slot.firstChild.disabled = true;
   }
 }
 
@@ -315,7 +318,7 @@ function renderSquad() {
   // --- 首发：每个位置槽一个下拉，候选按适配度降序 ---
   const t = $("g-lineup");
   t.replaceChildren();
-  head(t, ["位置槽", "首发球员", "本职", "技能", "体能", "适配", "换人"]);
+  head(t, ["位置槽", "首发球员", "本职", "技能", "体能", "适配", "合同", "换人"]);
   rep.forEach((r, i) => {
     const tr = t.insertRow();
     cell(tr, r.slot);
@@ -329,6 +332,17 @@ function renderSquad() {
     fitTag.className = "fit " + r.kind;
     fitTag.textContent = r.kind === "native" ? "本职" : r.kind === "near" ? "邻近顶替" : r.kind === "far" ? "跨位硬顶" : "空缺";
     tdFit.appendChild(fitTag);
+
+    const tdC = tr.insertCell();
+    if (p?.contract) {
+      const left = K.seasonsLeft(p.contract, save.season.year);
+      const tag = document.createElement("span");
+      tag.className = "ct" + (left <= 1 ? " expiring" : "");
+      tag.textContent = `${p.contract.years} 年 · 周薪 ${p.contract.wage} · ${left <= 1 ? "本季末到期" : `剩 ${left} 季`}`;
+      tdC.appendChild(tag);
+    } else {
+      tdC.textContent = "—";
+    }
 
     const td = tr.insertCell();
     const sel = document.createElement("select");
@@ -361,7 +375,7 @@ function renderSquad() {
   // --- 替补：其余球员，可一键提上首个非本职的首发槽 ---
   const bt = $("g-bench");
   bt.replaceChildren();
-  head(bt, ["球员", "位置", "年龄", "技能", "体能", "潜力", "周薪", ""]);
+  head(bt, ["球员", "位置", "年龄", "技能", "体能", "潜力", "合同周薪", "到期", ""]);
   const bench = save.club.players.filter((p) => !ids.includes(p.id)).sort((a, b) => b.skill - a.skill);
   if (!bench.length) {
     const tr = bt.insertRow();
@@ -377,7 +391,9 @@ function renderSquad() {
     cell(tr, String(p.skill));
     cell(tr, bar(p.stamina));
     cell(tr, String(p.potential ?? "—"));
-    cell(tr, `${p.salary} 万`);
+    cell(tr, `${p.contract?.wage ?? p.salary} 万`);
+    const left = p.contract ? K.seasonsLeft(p.contract, save.season.year) : null;
+    cell(tr, p.contract ? (left <= 1 ? "本季末" : `第 ${p.contract.expiresSeason} 季`) : "—");
     const td = tr.insertCell();
     const b = document.createElement("button");
     b.className = "sharebtn";
@@ -417,11 +433,74 @@ function renderSquad() {
   }
 
   // 首发球员也允许卖掉（卖掉后 lineup 会自愈补齐）
-  $("g-coach").textContent =
-    `${save.club.coach.name} · 加成 +${save.club.coach.bonus} · ${SPEC[save.club.coach.specialty] || save.club.coach.specialty} · 周薪 ${save.club.coach.salary} 万`;
+  const co = save.club.coach;
+  $("g-coach").textContent = co
+    ? `${co.name} · 加成 +${co.bonus} · ${SPEC[co.specialty] || co.specialty} · ${co.contract ? `${co.contract.years} 年约至第 ${co.contract.expiresSeason} 季` : "无合同"} · 周薪 ${co.contract?.wage ?? co.salary} 万`
+    : "现任教练：无。合同到期后加成消失，需要重新聘用。";
 }
 
-function lineupMsg(text) {
+/**
+ * 一块谈判控件：年限、出价、成功率预览、成交按钮。
+ * 三个签约点（新秀 / 自由球员 / 教练）共用，避免三处各写一套而漂移。
+ *
+ * 默认出价就是要价 —— 满额一次过，谈判始终是「想省钱才用」的选项，不是门槛。
+ */
+function negotiateRow(entity, { label, onSign }) {
+  const wrap = document.createElement("div");
+  wrap.className = "neg";
+
+  const yrs = document.createElement("select");
+  yrs.setAttribute("aria-label", `${entity.name} 的合同年限`);
+  for (const y of K.YEARS_OPTIONS) {
+    const o = document.createElement("option");
+    o.value = String(y);
+    const prev = K.makeContract(entity.salary ?? 1, y, save.season?.year ?? 1, entity, CFG);
+    o.textContent = `${y} 年（周薪 ${prev.wage} · 至第 ${prev.expiresSeason} 季）`;
+    if (y === (entity.preferredYears || K.DEFAULT_YEARS)) o.selected = true;
+    yrs.appendChild(o);
+  }
+
+  const offer = document.createElement("input");
+  offer.type = "number";
+  offer.min = "1";
+  offer.setAttribute("aria-label", `${entity.name} 的出价`);
+
+  const info = document.createElement("span");
+  info.className = "neginfo";
+
+  const btn = document.createElement("button");
+  btn.className = "button ghost";
+  btn.type = "button";
+  btn.textContent = label;
+
+  const asking = K.askingPrice(entity, CFG);
+  offer.value = String(asking);            // 默认满额
+  offer.placeholder = `要价 ${asking}`;
+
+  const refresh = () => {
+    const pv = G.negotiatePreview(save, CFG, entity, { years: Number(yrs.value), offer: Number(offer.value), asking });
+    const pct = Math.round(pv.prob * 100);
+    info.textContent = pv.cooling
+      ? "冷却中，下周再开口"
+      : `要价 ${pv.asking} · 成交价 ${pv.price} 万 · 成功率约 ${pct}%`;
+    info.className = "neginfo " + (pct >= 85 ? "hi" : pct >= 40 ? "mid" : "lo");
+    btn.disabled = save.club.money < pv.price || pv.prob === 0 || pv.cooling;
+  };
+  yrs.addEventListener("change", refresh);
+  offer.addEventListener("input", refresh);
+  refresh();
+
+  btn.addEventListener("click", () => {
+    const r = onSign({ years: Number(yrs.value), offer: Number(offer.value) });
+    if (!r.ok) { lineupMsg(r.why || r.reason || "没谈成"); return; }
+    persist();
+    render();
+    lineupMsg(`${r.verdict || "成交"}：${label} 成功，转会费 ${r.price} 万、周薪 ${r.contract.wage} 万、${r.years} 年约至第 ${r.contract.expiresSeason} 季。`);
+  });
+
+  wrap.append(yrs, offer, info, btn);
+  return wrap;
+}function lineupMsg(text) {
   const el = $("g-lineup-msg");
   el.textContent = text;
   clearTimeout(el._t);
@@ -475,18 +554,7 @@ function renderMarket() {
     cell(tr, `${p.salary} 万`);
     cell(tr, `${p.price} 万`);
     const td = tr.insertCell();
-    const b = document.createElement("button");
-    b.className = "sharebtn";
-    b.type = "button";
-    b.textContent = "签";
-    b.disabled = save.club.money < p.price || save.club.players.length >= 12;
-    b.addEventListener("click", () => {
-      const r = G.buyPlayer(save, CFG, p.id);
-      if (!r.ok) { flash(r.why); return; }
-      persist();
-      render();
-    });
-    td.appendChild(b);
+    td.appendChild(negotiateRow(p, { label: "签", onSign: (o) => G.buyPlayer(save, CFG, p.id, o) }));
   }
 
   const cm = $("g-cm");
@@ -501,18 +569,7 @@ function renderMarket() {
     cell(tr, `${c.salary} 万`);
     cell(tr, `${c.price} 万`);
     const td = tr.insertCell();
-    const b = document.createElement("button");
-    b.className = "sharebtn";
-    b.type = "button";
-    b.textContent = "聘";
-    b.disabled = save.club.money < c.price;
-    b.addEventListener("click", () => {
-      const r = G.hireCoach(save, CFG, c.id);
-      if (!r.ok) { flash(r.why); return; }
-      persist();
-      render();
-    });
-    td.appendChild(b);
+    td.appendChild(negotiateRow(c, { label: "聘", onSign: (o) => G.hireCoach(save, CFG, c.id, o) }));
   }
 }
 

@@ -121,8 +121,10 @@
         <section class="card" id="g-scoutbox" hidden>
           <h2>球探报告</h2>
           <div id="g-scout"></div>
+          <!-- 谈判行往这个容器里重绘。上一版直接 replaceWith 静态按钮，
+               第一次渲染后 #g-sign 就不存在了，第二次 $("g-sign").parentNode 抛 TypeError。 -->
+          <div class="acts" id="g-sign-slot"></div>
           <div class="acts">
-            <button class="button" type="button" id="g-sign">签下</button>
             <button class="button ghost" type="button" id="g-decline">放弃</button>
           </div>
         </section>
