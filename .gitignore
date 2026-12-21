@@ -12,3 +12,6 @@ api/.dev.vars
 # 依赖与构建产物（现在零依赖，将来引入时再用到）
 node_modules/
 dist/
+
+# 敏感串名单：只留在本机，仓库里只有 .example
+scripts/forbidden.json

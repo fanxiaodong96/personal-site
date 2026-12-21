@@ -10,8 +10,26 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
 
 NAV = ["首页", "篮球经理", "英语实践", "发布", "开发日志"]
-# 不想出现在公开仓库里的字符串（真实邮箱、内部代号等，按需增删）
-FORBIDDEN = ["sandfan@gmail.com", "fanxiaodong96@163.com", "Basketball_Club_Game", "我的篮球俱乐部"]
+# 敏感串名单。
+#
+# ⚠️ 真实名单**不进仓库**：上一版把它写在这个文件里，于是「防泄漏的扫描器」
+# 自己成了全站唯一泄露点（grep 整个仓库只命中它自己）。
+# 现在名单放在 scripts/forbidden.json（已 gitignore），仓库里只有下面这些
+# 通用形状检查，以及一份 forbidden.example.json 说明格式。
+GENERIC = [
+    r"sk-[A-Za-z0-9]{16,}",            # OpenAI 风格密钥
+    r"gh[pousr]_[A-Za-z0-9]{20,}",     # GitHub token
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
+    r"AKIA[0-9A-Z]{16}",               # AWS key
+]
+FORBIDDEN_LOCAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "forbidden.json")
+FORBIDDEN = []
+if os.path.exists(FORBIDDEN_LOCAL):
+    import json as _json
+    try:
+        FORBIDDEN = [x for x in _json.load(open(FORBIDDEN_LOCAL, encoding="utf-8")) if isinstance(x, str) and x]
+    except Exception:
+        print("⚠️ scripts/forbidden.json 解析失败，本轮只跑通用形状检查")
 
 problems = []
 def bad(msg): problems.append(msg)
@@ -85,7 +103,9 @@ for f in glob.glob("**/*", recursive=True):
     try: t = open(f, encoding="utf-8").read()
     except Exception: continue
     for w in FORBIDDEN:
-        if w in t: bad(f"{f}: 含敏感字符串「{w}」")
+        if w in t: bad(f"{f}: 含本地名单中的敏感串（第 {FORBIDDEN.index(w) + 1} 项）")
+    for rx in GENERIC:
+        if re.search(rx, t): bad(f"{f}: 命中密钥形状 {rx}")
 
 print(f"页面 {len(pages)} 个 · 链接引用 {ok} 条")
 if problems:
