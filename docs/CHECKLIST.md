@@ -39,6 +39,18 @@ curl -s -o /dev/null -w "%{http_code}\n" https://fanxiaodong.org/
 | 整站样式没了 | `style.css` 路径断或 CDN 缓存 | Cmd/Ctrl+Shift+R 强刷；再查 `curl -sI https://fanxiaodong.org/style.css` |
 | 评论内容拉不到 | Worker 未部署 / `api` 记录没开**橙云**（与站点相反！） | 正文不受影响是设计内行为；后端问题查 `https://api.fanxiaodong.org/health` |
 
+## 改动引擎之后要跑审计
+
+改了 `game/play/` 下任何引擎代码，除了两套测试还要跑审计（它验的是账目，不是断言）：
+
+```bash
+node scripts/audit-season.mjs     # 无模拟模式跑完一整季，62 个操作 × 734 项验算
+```
+
+它把随机从路径里拿掉（`opts.deterministic`），所以能逐周核对
+「资金变动 = 赞助 + 门票 + 分成 − 工资」。上一版靠它抓到三个静默缺陷：
+同周反复 `setPlan` 刷满体能、季前白送一次训练、结算用期末阵容改写已打完的赛季。
+
 ## 发布新内容前的固定动作
 
 ```bash
