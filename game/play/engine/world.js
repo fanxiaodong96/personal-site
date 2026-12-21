@@ -177,7 +177,7 @@ function makeCoach(seed, cid, tier, countryId) {
  * 推导一家俱乐部的完整初始状态（不含 overlay）。
  * 调用成本低（几条随机流），所以可以放心按需调用，不必预先全量生成。
  */
-export function baseClub(seed, tier, league, slot) {
+export function baseClub(seed, tier, league, slot, cfg) {
   const cid = clubId(tier, league, slot);
   const nm = clubName(seed, tier, league, slot);
   const players = [];
@@ -193,8 +193,11 @@ export function baseClub(seed, tier, league, slot) {
     region: nm.region,
     players,
     coach,
-    // 初始资金：高级别给得多（转播收入），但薪水负担也更重，net 未必更宽裕
-    money: 60 + (8 - tier) * 40,
+    // 初始资金：以数值表的 start_money 为基准，高级别给得多（转播收入），
+    // 但薪水负担也更重，net 未必更宽裕。
+    // 上一版这里写死 60 + (8-tier)*40，和表里的 start_money=120 是两套口径 ——
+    // 改数值表只会影响玩家开局、不影响对手的推导，属于隐性漂移。
+    money: Math.round((cfg?.finance?.start_money ?? 120) * (1 + (7 - tier) * 0.33)),
   };
 }
 

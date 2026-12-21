@@ -127,6 +127,14 @@ export function createGame(form, seedCode, cfg) {
     coach: { ...tpl.coach, id: `${MY_ID}-coach`, contract: makeContract(tpl.coach.salary, DEFAULT_YEARS, 1, tpl.coach, cfg) },
     lineup: autoLineup({ players }),
     money: cfg?.finance?.start_money ?? 120,
+    // 财政三要素。fans 决定赞助与票房潜力，capacity 决定能兑现多少，
+    // form/streak 驱动上座热情（势头好 → 坐得满）。
+    // 只有玩家的俱乐部需要这些：对手不花钱，所以 baseClub 里不放，
+    // 免得 1524 家各带三个用不上的字段、白白撑大推导成本。
+    fans: cfg?.finance?.fans_initial ?? 3.0,
+    capacity: cfg?.finance?.capacity_initial ?? 3.5,
+    form: 0,
+    streak: 0,
   };
 
   /**

@@ -13,6 +13,10 @@
 import { baseClub, clubId, leaguesAt, CLUBS_PER_LEAGUE, teamStrength, freeAgents, coachMarket, scoutRookie } from "./engine/world.js";
 import { startersOf, autoLineup, normalizeLineup, lineupFit, lineupReport, validateLineup, POSITIONS } from "./engine/lineup.js";
 import {
+  weeklyIncome, fansWeeklyDelta, seasonPrize, milestoneBonus, fansSeasonDelta,
+  expandCost, canExpand, sponsorRevenue, ticketRevenue, attendanceOf, interestOf, tierMult, seasonForecast,
+} from "./engine/finance.js";
+import {
   makeContract, dealPrice, askingPrice, judgeOffer, recordAttempt, attemptsUsed, isCoolingDown,
   tickLedger, emptyLedger, seasonsLeft, leavesAfterSeason, sellPrice, DEFAULT_YEARS, YEARS_OPTIONS,
 } from "./engine/contract.js";
@@ -23,6 +27,7 @@ import { derive, int, float } from "./engine/rng.js";
 import { COUNTRY_BY_ID } from "./engine/names.js";
 
 const KEY = "bbclub:save:v1";
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 /* ---------------- 持久化 ---------------- */
 
@@ -139,16 +144,22 @@ export function playWeek(save, cfg) {
 
   const wage = payWages(save, cfg);
   const mine = out.find((m) => m.homeId === MY_ID || m.awayId === MY_ID);
-  let gate = 0;
+
+  // 本周收入 = 赞助 + 门票（门票只在本土作战时有；奖金是季末的事）
+  const isHome = mine ? mine.homeId === MY_ID : false;
+  const isWin = mine ? mine.winner === MY_ID : false;
+  const inc = weeklyIncome(save.club, cfg, { isHome });
+  save.club.money += inc.total;
+
+  // 势头与连胜：驱动下场上座率和本周涨粉
   if (mine) {
-    const fin = cfg?.finance || {};
-    // 门票随级别上浮：顶级观众多。指数用 (7 - tier)，使第 7 级恰为 1.0 倍，
-    // 与数值表里「第 7 级 11 胜 11 负收支平衡」的锚点对齐。
-    const step = fin.tier_income_step ?? 0.5;
-    const mult = 1 + (7 - save.club.tier) * step;
-    const base = mine.winner === MY_ID ? (fin.gate_income_win ?? 36) : (fin.gate_income_loss ?? 22);
-    gate = Math.round(base * mult);
-    save.club.money += gate;
+    save.club.streak = isWin ? Math.min(8, (save.club.streak || 0) + 1) : 0;
+    // slump 是连败计数，与 streak 对称：连胜喂给涨粉加成，连败喂给掉粉加重
+    save.club.slump = isWin ? 0 : Math.min(8, (save.club.slump || 0) + 1);
+    save.club.form = clamp((save.club.form || 0) + (isWin ? 1 : -1), -3, 3);
+    // 球迷动态（带饱和阻尼）
+    const dfans = fansWeeklyDelta(save.club, cfg, { isWin, isHome });
+    save.club.fans = +Math.max(0.4, (Number(save.club.fans) || 3) + dfans).toFixed(3);
   }
 
   save.season.week += 1;
@@ -157,8 +168,8 @@ export function playWeek(save, cfg) {
     save.negotiations = tickLedger(save.negotiations, save.season.week,
       cfg?.contract?.negotiation?.cooldown_weeks ?? 1);
   }
-  pushLog(save, `第 ${save.season.week} 周打完：工资 -${wage} 万${gate ? `，门票 +${gate} 万` : ""}。`);
-  return { ok: true, results: out, week: save.season.week, wage, gate, mine };
+  pushLog(save, `第 ${save.season.week} 周打完：赞助 +${inc.sponsor} 万${inc.ticket ? `、门票 +${inc.ticket} 万（上座 ${inc.attendance} 万）` : "（客场无票房）"}、工资 -${wage} 万。`);
+  return { ok: true, results: out, week: save.season.week, wage, income: inc, mine, isWin, isHome };
 }
 
 // 引擎函数在浏览器里由 app.js 注入；node 里直接 import
@@ -496,11 +507,22 @@ export function finishSeason(save, cfg) {
   const myTableFinal = mine?.table || [];
   const myRank = myTableFinal.find((r) => r.id === MY_ID)?.rank ?? null;
 
-  // 财务：奖金按名次
-  const fin = cfg?.finance || {};
-  let bonus = 0;
-  if (myRank === 1) bonus += fin.promotion_bonus ?? 60;
-  if (save.club.tier === 1 && myRank === 1) bonus += fin.champion_bonus ?? 200;
+  // 奖金：参与保底（按名次）+ 一次性里程碑。
+  // 参与保底是必需的 —— 没有它，中游队一季只有赞助和门票，会结构性亏损，
+  // 那会让「不打不赢」成为最优策略。
+  const tierAtEnd = save.club.tier;          // 坐标更新前的级别，奖金按它算
+  const prize = seasonPrize(myRank, tierAtEnd, cfg);
+
+  const moved = res.moves?.get(MY_ID);
+  const promoted = !!moved && moved.tier < tierAtEnd;
+  const relegated = !!moved && moved.tier > tierAtEnd;
+  // 必须限定「晋级」：why 里「附加赛未晋级（留在次级联赛）」同样含「附加赛」三个字，
+  // 用宽松匹配会让留级的人也领到 playoff_bonus。
+  const viaPlayoff = !!promoted && /附加赛晋级/.test(moved.why || "");
+  const champion = tierAtEnd === 1 && myRank === 1;
+  const mile = milestoneBonus({ promoted, viaPlayoff, champion }, cfg);
+
+  const bonus = prize + mile;
   save.club.money += bonus;
 
   // 工资结算：一周一次已在 playWeek 里扣，这里收口
@@ -521,6 +543,16 @@ export function finishSeason(save, cfg) {
     if (save.overlay?.[id]) Object.assign(save.overlay[id], pos);
   }
 
+  // 球迷的季末变动：升降级与夺冠的影响比每周大一个量级。
+  // 放在坐标更新之后 —— promoted/relegated 要靠新旧级别对比，
+  // 但球迷本身只认标志位，不认具体级别。
+  const dfans = fansSeasonDelta(save.club, cfg, { promoted, relegated, champion });
+  if (dfans) save.club.fans = +Math.max(0.4, (Number(save.club.fans) || 3) + dfans).toFixed(3);
+  // 势头在休赛期回归中性，否则一季连胜的余温会带到下季开局的空场判断
+  save.club.form = 0;
+  save.club.streak = 0;
+  save.club.slump = 0;
+
   // 老化与退役：每季一处理。32 岁以上开始下滑，让「签年轻新秀」成为真策略
   const aged = applyAging(save, cfg);
 
@@ -535,7 +567,11 @@ export function finishSeason(save, cfg) {
   const expTxt = [...(expired.players || []), ...(expired.coach ? [expired.coach] : [])].join("；");
   pushLog(save, `第 ${save.season.year - 1} 季结束：第 ${myRank} 名${bonus ? `，奖金 ${bonus} 万` : ""}。${aged ? ` ${aged}` : ""}${expTxt ? ` 合同到期：${expTxt}` : ""}`);
 
-  return { ok: true, myRank, table: myTableFinal, pyramidCheck: res.check, groups: res.groups.length, bonus, aged, expired };
+    return {
+    ok: true, myRank, table: myTableFinal, pyramidCheck: res.check, groups: res.groups.length,
+    bonus, prize, mile, promoted, relegated, viaPlayoff, champion,
+    fansDelta: dfans, fans: save.club.fans, aged, expired,
+  };
 }
 
 /**
@@ -581,8 +617,12 @@ function expireContracts(save, cfg) {
       scoring: skill, playmaking: skill, defense: skill,
       stamina: 90,
       potential: Math.min(99, skill + int(nx, 14, 30)),
-      salary: 1,
-      contract: makeContract(1, 1, year + 1, {}, cfg),   // 青训给一年约，从下一季算
+      // 青训薪水按技能推导，不再给 1 万象征价。
+      // 上一版免费青训造成了套利：签一年约 → 到期走人 → 用免费青训顶位，
+      // 缩编到 5 人的队伍周薪暴跌而收入只掉一点，「摆烂 + 缩编」反而赚钱。
+      // 见 docs/GAME-DESIGN.md 第八节「套利与堵法」。
+      salary: Math.max(1, Math.round((skill * skill) / (cfg?.finance?.youth_salary_divisor ?? 420))),
+      contract: makeContract(Math.max(1, Math.round((skill * skill) / (cfg?.finance?.youth_salary_divisor ?? 420))), 1, year + 1, {}, cfg),
     };
     save.club.players.push(y);
     left.push("从青训补进一名球员（阵容不足 5 人，无法凑首发）");
@@ -627,9 +667,9 @@ function applyAging(save, cfg) {
       scoring: skill, playmaking: skill, defense: skill,
       stamina: 90,
       potential: Math.min(99, skill + int(nx, 12, 26)),
-      salary: 1,
+      salary: Math.max(1, Math.round((skill * skill) / (cfg?.finance?.youth_salary_divisor ?? 420))),
       // 青训也走合同，否则 wageBill 里会出现「有合同 / 无合同」两套薪资口径
-      contract: makeContract(1, 1, save.season.year + 1, {}, cfg),
+      contract: makeContract(Math.max(1, Math.round((skill * skill) / (cfg?.finance?.youth_salary_divisor ?? 420))), 1, save.season.year + 1, {}, cfg),
     });
     notes.push("从青训补进一名球员");
   }
@@ -639,6 +679,8 @@ function applyAging(save, cfg) {
 }
 
 /* ---------------- 小工具 ---------------- */
+
+export function logEvent(save, text) { pushLog(save, text); }
 
 function pushLog(save, text) {
   save.log = save.log || [];
