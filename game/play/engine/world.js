@@ -228,7 +228,10 @@ export function teamStrength(club, opts = {}) {
 
   const ws = cfg?.match?.strength_weight_skill ?? 0.75;
   const wc = cfg?.match?.strength_weight_coach ?? 0.25;
-  return (avgSkill * ws + club.coach.bonus * wc) * staminaFactor * fit;
+  // 教练可能为 null（合同到期未续聘）。此时教练项归零而不是抛错 ——
+  // 「无帅可支」是真实状态，战力掉 25% 权重那部分，正是租短约名帅的代价。
+  const coachBonus = club.coach?.bonus ?? 0;
+  return (avgSkill * ws + coachBonus * wc) * staminaFactor * fit;
 }
 
 /** 全联盟俱乐部坐标列表（tier/league/slot），用于遍历而不实体化 */

@@ -20,6 +20,7 @@ import { baseClub, clubId, leaguesAt, CLUBS_PER_LEAGUE } from "./world.js";
 import { derive, int, pick, hash32 } from "./rng.js";
 import { COUNTRY_BY_ID, regionsOf } from "./names.js";
 import { autoLineup } from "./lineup.js";
+import { makeContract, DEFAULT_YEARS } from "./contract.js";
 
 export const SAVE_VERSION = 1;
 export const START_TIER = 7;
@@ -109,10 +110,21 @@ export function createGame(form, seedCode, cfg) {
     tier: START_TIER,
     league: 0,
     slot: 0,
-    players,
-    // 开局就给定 lineup（自动排：位置覆盖下取最强），而不是留空让每处判空。
-    // 留空的话「玩家还没排」和「玩家排了又失效」两种状态就无法区分。
-    coach: { ...tpl.coach, id: `${MY_ID}-coach` },
+    // 接手一支球队时合同本来就不齐：每人剩余 1–3 季，到期季均匀落在 1/2/3。
+    // 玩家第一屏就能看到「谁明年走」，也就有了「提前找人接班」的动机。
+    //
+    // 上一版先抽年限再抽「已生效年数」，到期季 = years − elapsed，
+    // 结果 61% 的概率落在第 1 季（7 人全同期走人有 3.2% 概率，实测真撞上了）——
+    // 开局就把阵容掏空不是体验，而是数值分布的副作用。改成直接抽「剩余季数」，
+    // 分布就是均匀的 1/3 各占。
+    players: players.map((p) => {
+      const nx = derive(seed, "init-contract", p.id);
+      const remaining = int(nx, 1, 3);            // 剩余整季数，含本季
+      const c = makeContract(p.salary, remaining, 1, p, cfg);
+      return { ...p, contract: c };               // signedSeason=1, expiresSeason=remaining
+    }),
+    // 主教练给默认两年约：开局不至于无帅可支，但第二年就要面对续约
+    coach: { ...tpl.coach, id: `${MY_ID}-coach`, contract: makeContract(tpl.coach.salary, DEFAULT_YEARS, 1, tpl.coach, cfg) },
     lineup: autoLineup({ players }),
     money: cfg?.finance?.start_money ?? 120,
   };

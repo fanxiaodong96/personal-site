@@ -12,6 +12,10 @@
 
 import { baseClub, clubId, leaguesAt, CLUBS_PER_LEAGUE, teamStrength, freeAgents, coachMarket, scoutRookie } from "./engine/world.js";
 import { startersOf, autoLineup, normalizeLineup, lineupFit, lineupReport, validateLineup, POSITIONS } from "./engine/lineup.js";
+import {
+  makeContract, dealPrice, askingPrice, judgeOffer, recordAttempt, attemptsUsed, isCoolingDown,
+  tickLedger, emptyLedger, seasonsLeft, leavesAfterSeason, sellPrice, DEFAULT_YEARS, YEARS_OPTIONS,
+} from "./engine/contract.js";
 import { playLeagueSeason, playFullPyramid, doubleRoundRobin, standings, WIN_POINTS, LOSS_POINTS } from "./engine/season.js";
 import { simulateMatch } from "./engine/match.js";
 import { MY_ID, MY_COORD, START_TIER, clubAt, coordOf, getClub, myLeagueCoords, createGame } from "./engine/account.js";
@@ -148,6 +152,11 @@ export function playWeek(save, cfg) {
   }
 
   save.season.week += 1;
+  // 台账按周清理：过期冷却与太久以前的还价记录
+  if (save.negotiations) {
+    save.negotiations = tickLedger(save.negotiations, save.season.week,
+      cfg?.contract?.negotiation?.cooldown_weeks ?? 1);
+  }
   pushLog(save, `第 ${save.season.week} 周打完：工资 -${wage} 万${gate ? `，门票 +${gate} 万` : ""}。`);
   return { ok: true, results: out, week: save.season.week, wage, gate, mine };
 }
@@ -209,6 +218,89 @@ function matchFnById(save, cfg, fx, w) {
   const home = clubById.get(fx.homeId), away = clubById.get(fx.awayId);
   if (!home || !away) return null;
   return simulateMatch(home, away, { seed: save.seed, cfg, key: `yr${save.season.year}`, round: w });
+}
+
+/* ---------------- 合同与转会谈判 ---------------- */
+
+/**
+ * 一轮报价。三个签约入口（新秀 / 自由球员 / 教练）共用它，避免三处各写一套。
+ *
+ * 默认行为（不传 offer/years）＝ 按对方要价、两年约直接签，100% 成交。
+ * 这让「不谈判」始终是个可行选项 —— 谈判是为了省钱或囤人，不是通关必要条件。
+ *
+ * 台账（save.negotiations）必须存：不存的话玩家可以靠刷新穷举出想要的结果，
+ * 谈判就变成免费抽奖。离谱出价（hopeless）不消耗次数，因为它没有信息量。
+ *
+ * @returns {{ok:boolean, verdict:string, reason?:string, prob?:number, counter?:number|null,
+ *            contract?:object, price?:number, attemptsLeft?:number}}
+ */
+export function negotiate(save, cfg, entity, opts = {}) {
+  const years = YEARS_OPTIONS.includes(opts.years) ? opts.years : (entity.preferredYears || DEFAULT_YEARS);
+  const asking = opts.asking ?? askingPrice(entity, cfg);
+  const offer = opts.offer ?? asking;
+
+  const ledger = save.negotiations || emptyLedger();
+  const week = save.season?.week ?? 0;
+
+  if (isCoolingDown(ledger, entity.id, week)) {
+    const until = (ledger.cooldown || {})[entity.id];
+    return { ok: false, verdict: "cooling", reason: `${entity.name} 这边谈崩了，得等 ${until - week} 周才能再开口。`, attemptsLeft: 0 };
+  }
+
+  const resetAfter = cfg?.contract?.negotiation?.cooldown_weeks ?? 1;
+  const used = attemptsUsed(ledger, entity.id, week, resetAfter);
+  const maxAttempts = cfg?.contract?.negotiation?.max_attempts ?? 3;
+  if (used >= maxAttempts) {
+    return { ok: false, verdict: "exhausted", reason: "这周的还价次数用完了，等下周再开口。", attemptsLeft: 0 };
+  }
+
+  const contract = makeContract(entity.salary ?? 1, years, save.season?.year ?? 1, entity, cfg);
+  const price = opts.price ?? dealPrice(entity, contract);
+
+  const verdict = judgeOffer({
+    seed: save.seed, entityId: entity.id, offer, asking,
+    attempt: used + 1, years, seasonYear: save.season?.year ?? 1, week, cfg,
+  });
+
+  if (verdict.verdict === "hopeless") {
+    return {
+      ok: false, verdict: "hopeless",
+      reason: `出价 ${offer} 万只有要价 ${asking} 万的 ${(verdict.ratio * 100).toFixed(0)}%，对方直接挂了电话（不消耗还价次数）。`,
+      prob: 0, price, contract,
+    };
+  }
+
+  save.negotiations = recordAttempt(ledger, entity.id, verdict.verdict, {
+    maxAttempts, cooldownWeeks: cfg?.contract?.negotiation?.cooldown_weeks ?? 1, week,
+  });
+
+  if (verdict.verdict === "accepted") {
+    return { ok: true, verdict: "accepted", prob: verdict.prob, price, contract, years, offer };
+  }
+
+  const reason = verdict.counter
+    ? `对方拒绝 ${offer} 万（成功率约 ${(verdict.prob * 100).toFixed(0)}%），还价 ${verdict.counter} 万。还可以再谈 ${verdict.attemptsLeft} 轮。`
+    : `对方拒绝 ${offer} 万，且不愿再谈。`;
+  return { ok: false, verdict: "rejected", reason, prob: verdict.prob, counter: verdict.counter, price, contract, attemptsLeft: verdict.attemptsLeft ?? 0 };
+}
+
+/** 该球员/教练现在能不能谈、大概几成把握。给界面显示用，不改变任何状态。 */
+export function negotiatePreview(save, cfg, entity, opts = {}) {
+  const asking = opts.asking ?? askingPrice(entity, cfg);
+  const offer = opts.offer ?? asking;
+  const years = YEARS_OPTIONS.includes(opts.years) ? opts.years : (entity.preferredYears || DEFAULT_YEARS);
+  const ledger = save.negotiations || emptyLedger();
+  const contract = makeContract(entity.salary ?? 1, years, save.season?.year ?? 1, entity, cfg);
+  const week = save.season?.week ?? 0;
+  const ratio = asking > 0 ? offer / asking : 1;
+  return {
+    asking, offer, years, ratio: +ratio.toFixed(3),
+    prob: judgeOffer({ seed: save.seed, entityId: entity.id, offer, asking, attempt: attemptsUsed(ledger, entity.id, week) + 1, years, seasonYear: save.season?.year ?? 1, week: save.season?.week ?? 0, cfg }).prob,
+    price: dealPrice(entity, contract),
+    contract,
+    cooling: isCoolingDown(ledger, entity.id, save.season?.week ?? 0),
+    attemptsUsed: attemptsUsed(ledger, entity.id, week),
+  };
 }
 
 /* ---------------- 周中安排 ---------------- */
@@ -289,18 +381,27 @@ export function setPlan(save, cfg, kind) {
 }
 
 /** 接受本周新秀：花钱买潜力 */
-export function signRookie(save, cfg) {
+export function signRookie(save, cfg, opts = {}) {
   const r = save.scout;
   if (!r) return { ok: false, why: "本周没有新秀" };
-  if (save.club.money < r.price) return { ok: false, why: `资金不够（需要 ${r.price} 万）` };
   if (save.club.players.length >= 12) return { ok: false, why: "阵容已满（12 人）" };
 
-  save.club.money -= r.price;
-  save.club.players.push({ ...r, id: `${MY_ID}-p${save.club.players.length}_${save.season.year}` });
+  // 新秀的「要价」由球探报告给定；不传 offer 就按要价直接签（100% 成交）。
+  const neg = negotiate(save, cfg, r, opts);
+  if (!neg.ok) return { ok: false, why: neg.reason, verdict: neg.verdict, counter: neg.counter };
+
+  if (save.club.money < neg.price) return { ok: false, why: `资金不够（需要 ${neg.price} 万）`, verdict: "poor" };
+
+  save.club.money -= neg.price;
+  save.club.players.push({
+    ...r,
+    id: `${MY_ID}-p${save.club.players.length}_${save.season.year}`,
+    contract: neg.contract,
+  });
   save.scout = null;
   touchLineup(save);
-  pushLog(save, `签下新秀 ${r.name}，花 ${r.price} 万。`);
-  return { ok: true };
+  pushLog(save, `签下新秀 ${r.name}：${neg.years} 年约，转会费 ${neg.price} 万，周薪 ${neg.contract.wage} 万。`);
+  return { ok: true, price: neg.price, contract: neg.contract, years: neg.years };
 }
 
 export function declineRookie(save) {
@@ -324,33 +425,40 @@ export function marketList(save, cfg) {
   return save.market;
 }
 
-export function buyPlayer(save, cfg, faId) {
+export function buyPlayer(save, cfg, faId, opts = {}) {
   const list = marketList(save, cfg);
   const fa = list.players.find((p) => p.id === faId);
   if (!fa) return { ok: false, why: "这名球员已售出" };
-  if (save.club.money < fa.price) return { ok: false, why: `资金不够（需要 ${fa.price} 万）` };
   if (save.club.players.length >= 12) return { ok: false, why: "阵容已满" };
 
-  save.club.money -= fa.price;
-  save.club.players.push({ ...fa, id: `${MY_ID}-buy${save.club.players.length}_${faId}` });
+  const neg = negotiate(save, cfg, fa, opts);
+  if (!neg.ok) return { ok: false, why: neg.reason, verdict: neg.verdict, counter: neg.counter };
+  if (save.club.money < neg.price) return { ok: false, why: `资金不够（需要 ${neg.price} 万）`, verdict: "poor" };
+
+  save.club.money -= neg.price;
+  save.club.players.push({ ...fa, id: `${MY_ID}-buy${save.club.players.length}_${faId}`, contract: neg.contract });
   list.players = list.players.filter((p) => p.id !== faId);
   touchLineup(save);
-  pushLog(save, `签下自由球员 ${fa.name}，花 ${fa.price} 万。`);
-  return { ok: true };
+  pushLog(save, `签下自由球员 ${fa.name}：${neg.years} 年约，转会费 ${neg.price} 万，周薪 ${neg.contract.wage} 万。`);
+  return { ok: true, price: neg.price, contract: neg.contract, years: neg.years };
 }
 
-export function hireCoach(save, cfg, coachId) {
+export function hireCoach(save, cfg, coachId, opts = {}) {
   const list = marketList(save, cfg);
   const c = list.coaches.find((x) => x.id === coachId);
   if (!c) return { ok: false, why: "这名教练已被聘用" };
-  if (save.club.money < c.price) return { ok: false, why: `资金不够（需要 ${c.price} 万）` };
+
+  const neg = negotiate(save, cfg, c, opts);
+  if (!neg.ok) return { ok: false, why: neg.reason, verdict: neg.verdict, counter: neg.counter };
+  if (save.club.money < neg.price) return { ok: false, why: `资金不够（需要 ${neg.price} 万）`, verdict: "poor" };
 
   const old = save.club.coach;
-  save.club.money -= c.price;
-  save.club.coach = { ...c, id: `${MY_ID}-coach` };
+  save.club.money -= neg.price;
+  // 教练同样吃合同：到期后加成消失，所以「签老名帅短约」是一种租用的打法
+  save.club.coach = { ...c, id: `${MY_ID}-coach`, contract: neg.contract };
   list.coaches = list.coaches.filter((x) => x.id !== coachId);
-  pushLog(save, `聘下 ${c.name}（加成 +${c.bonus}），换掉了 ${old?.name || "前任"}，花 ${c.price} 万。`);
-  return { ok: true };
+  pushLog(save, `聘下 ${c.name}（加成 +${c.bonus}）：${neg.years} 年约，聘用费 ${neg.price} 万，周薪 ${neg.contract.wage} 万。换掉了 ${old?.name || "前任"}。`);
+  return { ok: true, price: neg.price, contract: neg.contract, years: neg.years };
 }
 
 export function sellPlayer(save, cfg, pid) {
@@ -358,12 +466,16 @@ export function sellPlayer(save, cfg, pid) {
   if (i < 0) return { ok: false, why: "没有这名球员" };
   if (save.club.players.length <= 5) return { ok: false, why: "至少留 5 人才能凑出首发" };
   const p = save.club.players[i];
-  const price = Math.round((p.skill * p.skill) / 42 * float(derive(save.seed, "sell", pid), 0.8, 1.1));
+  // 定价看合同剩余：剩得久说明我培养了多年、对方要接手未来；
+  // 本季末到期则近乎白送（不留人就拿不到钱），所以折价求成交。
+  const noise = float(derive(save.seed, "sell", pid), 0.9, 1.12);
+  const price = Math.max(1, Math.round(sellPrice(p, p.contract, save.season.year, cfg) * noise));
+  const left = seasonsLeft(p.contract, save.season.year);
   save.club.players.splice(i, 1);
   save.club.money += price;
   touchLineup(save);
-  pushLog(save, `卖掉 ${p.name}，收回 ${price} 万。`);
-  return { ok: true, price };
+  pushLog(save, `卖掉 ${p.name}（合同剩 ${left} 季），收回 ${price} 万。`);
+  return { ok: true, price, seasonsLeft: left };
 }
 
 /* ---------------- 赛季结算 ---------------- */
@@ -412,13 +524,72 @@ export function finishSeason(save, cfg) {
   // 老化与退役：每季一处理。32 岁以上开始下滑，让「签年轻新秀」成为真策略
   const aged = applyAging(save, cfg);
 
+  // 合同到期离队：必须在 applyAging 之后、年份 +1 之前
+  // （leavesAfterSeason 要比对的是「刚结束的这一季」）
+  const expired = expireContracts(save, cfg);
+
   save.season = { year: save.season.year + 1, week: 0, phase: "pre" };
   save.myResults = [];
   save.scout = null;
   save.plan = null;
-  pushLog(save, `第 ${save.season.year - 1} 季结束：第 ${myRank} 名${bonus ? `，奖金 ${bonus} 万` : ""}。${aged ? ` ${aged}` : ""}`);
+  const expTxt = [...(expired.players || []), ...(expired.coach ? [expired.coach] : [])].join("；");
+  pushLog(save, `第 ${save.season.year - 1} 季结束：第 ${myRank} 名${bonus ? `，奖金 ${bonus} 万` : ""}。${aged ? ` ${aged}` : ""}${expTxt ? ` 合同到期：${expTxt}` : ""}`);
 
-  return { ok: true, myRank, table: myTableFinal, pyramidCheck: res.check, groups: res.groups.length, bonus, aged };
+  return { ok: true, myRank, table: myTableFinal, pyramidCheck: res.check, groups: res.groups.length, bonus, aged, expired };
+}
+
+/**
+ * 合同到期：本季末到期的球员离队，教练到期则加成消失（不是自动续）。
+ *
+ * 和 applyAging 是两件事：退役由年龄触发、不可谈；到期由合同触发、可以重签。
+ * 分开写是因为它们的玩家对策完全不同 —— 前者靠轮换阵容年龄结构，
+ * 后者靠谈判台上的年限选择。
+ *
+ * 教练到期后俱乐部进入「无教练」状态（coach = null），战力的教练项归零。
+ * 这让「租一名短约名帅」成为真实打法：便宜、即用即走，但下季开赛前必须再聘。
+ */
+function expireContracts(save, cfg) {
+  const year = save.season.year;          // 此刻还是刚结束的那季
+  const left = [];
+  const kept = [];
+  for (const p of save.club.players) {
+    if (leavesAfterSeason(p.contract, year)) {
+      left.push(`${p.name}（${p.contract.years} 年约到期，自由身离队）`);
+    } else {
+      kept.push(p);
+    }
+  }
+  save.club.players = kept;
+
+  let coachOut = null;
+  if (save.club.coach && leavesAfterSeason(save.club.coach.contract, year)) {
+    coachOut = `${save.club.coach.name}（合同到期，加成 +${save.club.coach.bonus} 随之消失）`;
+    save.club.coach = null;
+  }
+
+  // 到期掏空到不足 5 人时补青训，否则凑不出首发、赛季无法开
+  while (save.club.players.length < 5) {
+    const nx = derive(save.seed, "youth", year, save.club.players.length);
+    const skill = int(nx, 32, 44);
+    const y = {
+      id: `${MY_ID}-youth${save.club.players.length}_${year}`,
+      name: `青训球员 ${save.club.players.length + 1}`,
+      countryId: save.club.countryId,
+      pos: POSITIONS[save.club.players.length % 5],
+      age: 19,
+      skill,
+      scoring: skill, playmaking: skill, defense: skill,
+      stamina: 90,
+      potential: Math.min(99, skill + int(nx, 14, 30)),
+      salary: 1,
+      contract: makeContract(1, 1, year + 1, {}, cfg),   // 青训给一年约，从下一季算
+    };
+    save.club.players.push(y);
+    left.push("从青训补进一名球员（阵容不足 5 人，无法凑首发）");
+  }
+
+  touchLineup(save);
+  return { players: left, coach: coachOut };
 }
 
 /**
@@ -457,6 +628,8 @@ function applyAging(save, cfg) {
       stamina: 90,
       potential: Math.min(99, skill + int(nx, 12, 26)),
       salary: 1,
+      // 青训也走合同，否则 wageBill 里会出现「有合同 / 无合同」两套薪资口径
+      contract: makeContract(1, 1, save.season.year + 1, {}, cfg),
     });
     notes.push("从青训补进一名球员");
   }
@@ -473,9 +646,18 @@ function pushLog(save, text) {
   if (save.log.length > 60) save.log.length = 60;
 }
 
+/**
+ * 周薪账单：只算**合同仍在本季有效**的人。
+ *
+ * 用合同的 wage 而不是球员的 salary：salary 是「能力推导的基准」，
+ * wage 才是「这份合同实际付多少」—— 两者的差就是年限溢价的代价。
+ */
 export function wageBill(save, cfg) {
-  const players = save.club.players.reduce((s, p) => s + p.salary, 0);
-  const coach = save.club.coach?.salary || 0;
+  const year = save.season?.year ?? 1;
+  const players = save.club.players
+    .filter((p) => !p.contract || p.contract.expiresSeason >= year)
+    .reduce((s, p) => s + (p.contract?.wage ?? p.salary ?? 0), 0);
+  const coach = save.club.coach ? (save.club.coach.contract?.wage ?? save.club.coach.salary ?? 0) : 0;
   return Math.round(players + coach);
 }
 

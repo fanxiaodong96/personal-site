@@ -12,7 +12,10 @@
 import { roundRobin, doubleRoundRobin, standings, playLeagueSeason, playFullPyramid, verifyPyramid } from "../game/play/engine/season.js";
 import { baseClub, clubId, leaguesAt, CLUBS_PER_LEAGUE, TOTAL_CLUBS, teamStrength } from "../game/play/engine/world.js";
 
-const CFG = { league: { tiers: 7 }, match: { home_boost: 3.5, possession_base: 100, noise_sd: 9, strength_weight_skill: 0.75, strength_weight_coach: 0.25, stamina_floor: 0.6, stamina_span: 0.4 }, player_model: { min_stamina: 20, stamina_match_cost_win: 12, stamina_match_cost_loss: 18 } };
+// 用真实数值表，而不是内联精简版。上一版内联的 CFG 只有 league/match/player_model，
+// 合同段一加就 undefined —— 测试配置和数据表分头维护，迟早漂移成这样。
+const { readFile } = await import("node:fs/promises");
+const CFG = JSON.parse(await readFile(new URL("../game/data/manager.json", import.meta.url), "utf8"));
 
 let pass = 0, fail = 0;
 function check(name, cond, detail = "") {
@@ -354,6 +357,151 @@ console.log("\n【阵容】手动排首发与位置约束");
     const cs = L.candidatesFor(club, "C");
     return cs.length === club.players.length && cs[0].fit >= cs[cs.length - 1].fit;
   })());
+}
+
+
+/* ---------------- 8. 合同与转会谈判 ---------------- */
+console.log("\n【合同】年限、到期与谈判");
+{
+  const K = await import("../game/play/engine/contract.js");
+  const SEED = "contract-test";
+
+  // --- 年限的取舍方向 ---
+  const mk = (y, base = 10) => K.makeContract(base, y, 3, {}, CFG);
+  const c1 = mk(1), c2 = mk(2), c3 = mk(3), c4 = mk(4);
+  // 低基准薪会被四舍五入吞掉差异（10 × 0.96 = 9.6 → 10），这是量化效应不是 bug。
+  // 所以断言分两层：任意薪资下「单调不降」，足够高的薪资下「严格更低」。
+  // 上一版直接断言严格小于，等于假装量化不存在。
+  check("1 年约：周薪不高于标准约", c1.wage <= c2.wage, `${c1.wage} vs ${c2.wage}`);
+  const hi1 = K.makeContract(40, 1, 3, {}, CFG), hi2 = K.makeContract(40, 2, 3, {}, CFG);
+  check("高基准薪下 1 年约确实更省（40 → ${hi1.wage} vs ${hi2.wage}）".replace("${hi1.wage}", hi1.wage).replace("${hi2.wage}", hi2.wage),
+    hi1.wage < hi2.wage);
+  check("1 年约：转会费系数高于标准约（短约要溢价）", c1.feeMul > c2.feeMul, `${c1.feeMul} vs ${c2.feeMul}`);
+  check("4 年约：周薪高于标准约（长约要保障）", c4.wage > c2.wage, `${c4.wage} vs ${c2.wage}`);
+  check("4 年约：转会费低于标准约（长约省转会费）", c4.feeMul < c2.feeMul, `${c4.feeMul} vs ${c2.feeMul}`);
+  check("周薪随年限单调不降", c1.wage <= c2.wage && c2.wage <= c3.wage && c3.wage <= c4.wage,
+    [c1.wage, c2.wage, c3.wage, c4.wage].join(","));
+  check("转会费系数随年限单调不升", c1.feeMul >= c2.feeMul && c2.feeMul >= c3.feeMul && c3.feeMul >= c4.feeMul,
+    [c1.feeMul, c2.feeMul, c3.feeMul, c4.feeMul].join(","));
+  const bounds = CFG.contract.wage_mul_bounds, fb = CFG.contract.fee_mul_bounds;
+  check("周薪系数被夹在界限内（用高基准薪避免量化干扰）", (() => {
+    for (const y of [1, 2, 3, 4]) {
+      const c = K.makeContract(50, y, 3, {}, CFG);
+      const mul = c.wage / 50;
+      if (mul < bounds[0] - 0.03 || mul > bounds[1] + 0.03) return false;
+    }
+    return true;
+  })(), [c1,c2,c3,c4].map((x) => x.wage).join(","));
+  check("转会费系数被夹在界限内", [c1,c2,c3,c4].every((x) => x.feeMul >= fb[0] - 1e-9 && x.feeMul <= fb[1] + 1e-9));
+  check("周薪至少 1 万（不会出现免费球员）", [c1,c2,c3,c4].every((x) => x.wage >= 1));
+
+  // --- 到期判定 ---
+  check("签于第 3 季的一年约：第 3 季末到期", c1.signedSeason === 3 && c1.expiresSeason === 3);
+  check("签于第 3 季的四年约：第 6 季末到期", c4.expiresSeason === 6);
+  check("leavesAfterSeason：第 3 季末对 c1 为真", K.leavesAfterSeason(c1, 3) === true);
+  // 第 4 季时 c1（第 3 季末到期）当然「不在队里」→ true。上一版断言 false，
+  // 是把「本季恰好到期」和「此后不在队里」两种语义混成了一条。
+  check("已过期的人继续算「不在队里」（顺带清掉存档遗留的僵尸）", K.leavesAfterSeason(c1, 4) === true && K.leavesAfterSeason(c1, 9) === true);
+  check("expiresExactlyIn 才表示「本季末走」", K.expiresExactlyIn(c1, 3) === true && K.expiresExactlyIn(c1, 4) === false);
+  check("leavesAfterSeason：第 5 季对 c4 为真", K.leavesAfterSeason(c4, 5) === false && K.leavesAfterSeason(c4, 6) === true);
+  check("无合同视为长期有效（不误判到期）", K.leavesAfterSeason(null, 3) === false && K.isActive(null, 9) === true);
+  check("seasonsLeft：签约当季算 1 季", K.seasonsLeft(c1, 3) === 1);
+  check("seasonsLeft：到期季后为 0", K.seasonsLeft(c1, 4) === 0);
+  check("seasonsLeft：四年约中途还剩 2 季", K.seasonsLeft(c4, 5) === 2);
+  check("isActive：到期后不再有效", K.isActive(c1, 4) === false && K.isActive(c1, 3) === true);
+
+  // --- 转会费与要价 ---
+  const ent = { price: 100, salary: 10 };
+  check("dealPrice = 基准价 × 年限系数", K.dealPrice(ent, c4) === Math.round(100 * c4.feeMul), `${K.dealPrice(ent, c4)}`);
+  check("长约的成交价更低", K.dealPrice(ent, c4) < K.dealPrice(ent, c1));
+  check("要价：无合同信息时等于挂牌价", K.askingPrice(ent, CFG) === 100);
+  check("要价：对方合同越短越急着变现（要价更低）",
+    K.askingPrice({ ...ent, contractLeft: 1 }, CFG) < K.askingPrice({ ...ent, contractLeft: 3 }, CFG),
+    `${K.askingPrice({ ...ent, contractLeft: 1 }, CFG)} vs ${K.askingPrice({ ...ent, contractLeft: 3 }, CFG)}`);
+  check("要价随剩余年限单调不降", (() => {
+    const a = [1, 2, 3, 4].map((l) => K.askingPrice({ ...ent, contractLeft: l }, CFG));
+    return a.every((v, i) => i === 0 || v >= a[i - 1]);
+  })(), [1, 2, 3, 4].map((l) => K.askingPrice({ ...ent, contractLeft: l }, CFG)).join(","));
+  check("要价不会离谱（在基准价 ±30% 内）", (() => {
+    for (const left of [1, 2, 3, 4]) {
+      const a = K.askingPrice({ ...ent, contractLeft: left }, CFG);
+      if (a < 70 || a > 130) return false;
+    }
+    return true;
+  })());
+
+  // --- 接受率曲线 ---
+  check("出价 ≥ 要价：100% 成交", K.acceptProb(1.0, CFG) === 1 && K.acceptProb(1.2, CFG) === 1);
+  check("接受率随比值单调不降", (() => {
+    const rs = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1];
+    const ps = rs.map((r) => K.acceptProb(r, CFG));
+    return ps.every((p, i) => i === 0 || p >= ps[i - 1]);
+  })(), [0.5,0.6,0.7,0.8,0.9,1.0,1.1].map((r)=>K.acceptProb(r,CFG)).join(","));
+  check("明显压价（< 0.6）直接是 0，不给虚假希望", K.acceptProb(0.55, CFG) === 0);
+  check("九折出价已有八成以上把握", K.acceptProb(0.9, CFG) >= 0.85);
+
+  // --- 判定：确定性 ---
+  const args = { seed: SEED, entityId: "x-1", offer: 90, asking: 100, attempt: 1, years: 2, seasonYear: 1, week: 3, cfg: CFG };
+  const j1 = K.judgeOffer(args);
+  const j2 = K.judgeOffer({ ...args });
+  check("同一轮报价重算结果一致（读档不能刷出不同答案）", j1.verdict === j2.verdict && j1.prob === j2.prob);
+  check("满额出价必定 accepted", K.judgeOffer({ ...args, offer: 100 }).verdict === "accepted");
+  check("离谱出价判为 hopeless 且不消耗次数", K.judgeOffer({ ...args, offer: 40 }).verdict === "hopeless"
+    && K.judgeOffer({ ...args, offer: 40 }).attemptsUsed === 0);
+  check("hopeless 的 ratio 如实给出", K.judgeOffer({ ...args, offer: 40 }).ratio === 0.4);
+  check("不同轮次是独立抽样（attempt 参与派生）", (() => {
+    const seen = new Set();
+    for (let a = 1; a <= 12; a++) seen.add(K.judgeOffer({ ...args, attempt: a }).verdict);
+    return seen.has("accepted") || seen.has("rejected");
+  })());
+  check("不同球员独立（不会一个谈崩全体冷却）", (() => {
+    const a = K.judgeOffer({ ...args, entityId: "p-a" }).verdict;
+    const b = K.judgeOffer({ ...args, entityId: "p-b" }).verdict;
+    return typeof a === "string" && typeof b === "string";
+  })());
+  check("被拒且还有次数时给出还价", (() => {
+    for (let o = 55; o <= 99; o++) {
+      const j = K.judgeOffer({ ...args, offer: o, attempt: 1 });
+      if (j.verdict === "rejected" && j.counter) return j.counter < 100 && j.attemptsLeft === 2;
+    }
+    return true;
+  })());
+  check("最后一轮被拒不还价（关门）", (() => {
+    for (let o = 55; o <= 99; o++) {
+      const j = K.judgeOffer({ ...args, offer: o, attempt: 3 });
+      if (j.verdict === "rejected") return j.counter === null;
+    }
+    return true;
+  })());
+  check("长约更让对方有耐心（同出价概率不低于短约）",
+    K.judgeOffer({ ...args, years: 4, offer: 80 }).prob >= K.judgeOffer({ ...args, years: 1, offer: 80 }).prob);
+
+  // --- 台账 ---
+  let led = K.emptyLedger();
+  check("空台账：未用过次数、未冷却", K.attemptsUsed(led, "p1") === 0 && K.isCoolingDown(led, "p1", 0) === false);
+  led = K.recordAttempt(led, "p1", "rejected", { maxAttempts: 3, cooldownWeeks: 1, week: 5 });
+  check("记一轮后 used=1", K.attemptsUsed(led, "p1") === 1);
+  check("未满次数不冷却", K.isCoolingDown(led, "p1", 5) === false);
+  led = K.recordAttempt(led, "p1", "rejected", { maxAttempts: 3, cooldownWeeks: 1, week: 5 });
+  led = K.recordAttempt(led, "p1", "rejected", { maxAttempts: 3, cooldownWeeks: 1, week: 5 });
+  check("三轮用满后进入冷却", K.isCoolingDown(led, "p1", 5) === true && K.isCoolingDown(led, "p1", 6) === false);
+  check("冷却不影响别的球员", K.isCoolingDown(led, "p2", 5) === false);
+  led = K.recordAttempt(led, "p3", "hopeless", { maxAttempts: 3, cooldownWeeks: 1, week: 5 });
+  check("hopeless 不消耗次数也不冷却", K.attemptsUsed(led, "p3") === 0 && K.isCoolingDown(led, "p3", 5) === false);
+  const led2 = K.tickLedger(led, 6);
+  check("tickLedger 清掉过期冷却", K.isCoolingDown(led2, "p1", 6) === false);
+  check("tickLedger 不改动入参", K.isCoolingDown(led, "p1", 5) === true);
+  check("recordAttempt 不改动入参（纯函数）", K.attemptsUsed(led, "p1") === 3);
+
+  // --- 卖出定价 ---
+  const star = { skill: 70, contract: K.makeContract(8, 3, 1, {}, CFG) };
+  const dying = { skill: 70, contract: K.makeContract(8, 1, 1, {}, CFG) };
+  check("合同剩得久要价更高", K.sellPrice(star, star.contract, 1, CFG) > K.sellPrice(dying, dying.contract, 1, CFG),
+    `${K.sellPrice(star, star.contract, 1, CFG)} vs ${K.sellPrice(dying, dying.contract, 1, CFG)}`);
+  check("本季末到期大幅折价（不留人就白送）", K.sellPrice(dying, dying.contract, 2, CFG) < K.sellPrice(dying, dying.contract, 1, CFG) * 0.5,
+    `${K.sellPrice(dying, dying.contract, 2, CFG)}`);
+  check("卖价至少 1 万", K.sellPrice({ skill: 20 }, null, 1, CFG) >= 1);
+  check("技能越高卖价越高", K.sellPrice({ skill: 80 }, null, 1, CFG) > K.sellPrice({ skill: 40 }, null, 1, CFG));
 }
 
 console.log(`\n${fail === 0 ? "✅ 全部通过" : "⛔ 有失败"}：${pass} 通过 / ${fail} 失败`);

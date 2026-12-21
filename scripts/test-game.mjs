@@ -15,6 +15,7 @@ globalThis.localStorage = {
 
 const { store, begin, startSeason, playWeek, setPlan, signRookie, declineRookie, marketList, buyPlayer, hireCoach, sellPlayer, finishSeason, myTable, wageBill, setLineup, autoSetLineup } = await import("../game/play/game.js");
 const { MY_ID } = await import("../game/play/engine/account.js");
+  const { teamStrength } = await import("../game/play/engine/world.js");
 
 import { readFile } from "node:fs/promises";
 const CFG = JSON.parse(await readFile(new URL("../game/data/manager.json", import.meta.url), "utf8"));
@@ -415,6 +416,232 @@ console.log("\n【排阵】手动首发与存档的交互");
   const back = store.load();
   check("读档后 lineup 一致", JSON.stringify(back.club.lineup) === JSON.stringify(s.club.lineup),
     `${JSON.stringify(back.club.lineup)} vs ${JSON.stringify(s.club.lineup)}`);
+}
+
+
+/* ---------------- 8. 合同与谈判的会话行为 ---------------- */
+console.log("\n【合同·会话】到期、谈判、守恒与存档");
+{
+  const K = await import("../game/play/engine/contract.js");
+  const L = await import("../game/play/engine/lineup.js");
+  const { MY_ID } = await import("../game/play/engine/account.js");
+
+  const fresh = (seed, clubName) => begin({
+    username: "合同测试", email: "k@example.com", clubName, countryId: "CN", region: "华东", seed,
+  }, CFG);
+
+  // --- 开局就带合同 ---
+  const r0 = fresh("CONTRACTSEED", "试验田二号");
+  const s = r0.save;
+  check("开局成功", r0.ok);
+  check("每名球员都带合同", s.club.players.every((p) => p.contract && p.contract.years >= 1),
+    s.club.players.map((p) => p.contract?.years).join(","));
+  check("主教练带合同", !!s.club.coach?.contract && s.club.coach.contract.years >= 1);
+  // 分布要用多个 seed 验，不能拿单个 seed 断言「参差」——
+  // 上一版就是单 seed 断言，而旧分配下有 3.2% 的概率 7 人全同期到期（flaky）。
+  check("初始合同到期季落在 1–3 季内", s.club.players.every((p) => p.contract.expiresSeason >= 1 && p.contract.expiresSeason <= 3),
+    s.club.players.map((p) => p.contract.expiresSeason).join(","));
+  check("跨 12 个 seed：到期季不是全体同一年（分布真的散开）", (() => {
+    const seeds = ["AAAABBBBCCCC","DDDDDDDDEEEE","FFFFFFFFFF11","GGGGGGGGGG22","HHHHHHHHHH33",
+                   "JJJJJJJJJJ44","KKKKKKKKKK55","MMMMMMMMMM66","NNNNNNNNNN77","PPPPPPPPPP88",
+                   "QQQQQQQQQQ99","RRRRRRRRRRAA"];
+    for (const sd of seeds) {
+      const rr = begin({ username: "分布", email: "d@example.com", clubName: "分布队", countryId: "CN", region: "华东", seed: sd }, CFG);
+      const ys = new Set(rr.save.club.players.map((p) => p.contract.expiresSeason));
+      if (ys.size < 2) return false;
+    }
+    return true;
+  })());
+  check("跨 12 个 seed：没有哪个赛季出现全员同年到期（开局就被掏空）", (() => {
+    const seeds = ["AAAABBBBCCCC","DDDDDDDDEEEE","FFFFFFFFFF11","GGGGGGGGGG22","HHHHHHHHHH33",
+                   "JJJJJJJJJJ44","KKKKKKKKKK55","MMMMMMMMMM66","NNNNNNNNNN77","PPPPPPPPPP88",
+                   "QQQQQQQQQQ99","RRRRRRRRRRAA"];
+    for (const sd of seeds) {
+      const rr = begin({ username: "分布", email: "d@example.com", clubName: "分布队", countryId: "CN", region: "华东", seed: sd }, CFG);
+      const cnt = {};
+      rr.save.club.players.forEach((p) => { cnt[p.contract.expiresSeason] = (cnt[p.contract.expiresSeason] || 0) + 1; });
+      if (Math.max(...Object.values(cnt)) >= 7) return false;   // 7 人全同期
+    }
+    return true;
+  })());
+  check("合同 wage 与基准 salary 是两个字段（长约溢价才看得见）",
+    s.club.players.every((p) => typeof p.contract.wage === "number" && typeof p.salary === "number"));
+
+  // --- wageBill 用合同 wage ---
+  const bySalary = s.club.players.reduce((a, p) => a + p.salary, 0) + (s.club.coach?.salary || 0);
+  const bill = wageBill(s, CFG);
+  check("周薪按合同算，不等于按基准 salary 算", bill !== bySalary || s.club.players.every((p) => p.contract.wage === p.salary),
+    `合同 ${bill} vs 基准 ${bySalary}`);
+  const longOne = K.makeContract(s.club.players[0].salary, 4, s.season.year, s.club.players[0], CFG);
+  const tmp = { ...s, club: { ...s.club, players: s.club.players.map((p, i) => (i === 0 ? { ...p, contract: longOne } : p)) } };
+  check("给某人换成 4 年约后，全队周薪上升", wageBill(tmp, CFG) > bill, `${bill} → ${wageBill(tmp, CFG)}`);
+
+  // --- 谈判：默认满额直接成交 ---
+  startSeason(s, CFG);
+  setPlan(s, CFG, "scout");
+  check("球探发掘到新秀", !!s.scout);
+  const scoutPrice = s.scout.price;
+  const money0 = s.club.money;
+  s.club.money = 2000;
+  const rSign = signRookie(s, CFG);
+  check("不传 offer 时按要价直接签（100% 成交）", rSign.ok, rSign.why);
+  check("成交价等于按年限折算后的要价", rSign.price === K.dealPrice({ price: scoutPrice }, rSign.contract), `${rSign.price}`);
+  check("签下的球员带合同", !!s.club.players[s.club.players.length - 1].contract);
+  check("谈判台账未消耗次数（满额一次过）", K.attemptsUsed(s.negotiations || { attempts: {}, cooldown: {} }, "rk-" + (s.season.week - 1)) === 0);
+
+  // --- 谈判：压价被拒、还价、冷却 ---
+  const s2 = fresh("NEGOTIATE01", "砍价队").save;
+  startSeason(s2, CFG);
+  s2.club.money = 5000;
+  const fa = marketList(s2, CFG).players[0];
+  const asking = K.askingPrice(fa, CFG);
+
+  const hope = buyPlayer(s2, CFG, fa.id, { offer: Math.round(asking * 0.3) });
+  check("离谱出价（三成）被直接拒且不消耗还价次数", hope.ok === false && hope.verdict === "hopeless", JSON.stringify(hope));
+  check("hopeless 后原阵容不变", s2.club.players.length === 7);
+
+  let rejected = null, accepted = null;
+  for (let i = 0; i < 6 && !accepted; i++) {
+    const offer = Math.round(asking * 0.72);
+    const res = buyPlayer(s2, CFG, fa.id, { offer });
+    if (res.ok) accepted = res;
+    else { rejected = res; if (res.verdict === "cooling" || res.verdict === "exhausted") break; }
+  }
+  check("反复砍价最终会耗尽次数或被冷却", !!rejected && ["rejected", "cooling", "exhausted"].includes(rejected.verdict),
+    JSON.stringify(rejected));
+  const used = K.attemptsUsed(s2.negotiations, fa.id);
+  check("还价次数被如实记录且不超过上限", used > 0 && used <= (CFG.contract.negotiation.max_attempts), `${used}`);
+
+  // 会话层要验的不是「同参数同结果」（引擎层已测），而是**台账被持久化**：
+  // 上一版这里断言「重复报价判定不变」，但循环可能以成交结束，之后那次报价
+  // 走的是「已售出」分支、verdict 为 undefined —— 断言本身逻辑就有洞。
+  // 真正要守的是：存盘再读回来，已用次数与冷却不丢，否则刷新就是免费重抽。
+  store.save(s2);
+  const s2b = store.load();
+  check("读档后谈判台账完整（次数与冷却都跟着存）",
+    JSON.stringify(s2b.negotiations) === JSON.stringify(s2.negotiations),
+    `${JSON.stringify(s2b.negotiations)} vs ${JSON.stringify(s2.negotiations)}`);
+  check("读档后已用次数没有归零", K.attemptsUsed(s2b.negotiations, fa.id) === used, `${K.attemptsUsed(s2b.negotiations, fa.id)} vs ${used}`);
+  // 上面那段循环可能以成交结束（球员就离开市场了），所以「继续砍价」无从测起 ——
+  // 依赖概率的断言本身就是错的。这里改成手工把台账置为「已用满 + 冷却」，
+  // 验的是机制而不是运气。
+  const s2c = fresh("COOLDOWN01", "冷却队").save;
+  startSeason(s2c, CFG);
+  s2c.club.money = 5000;
+  const faC = marketList(s2c, CFG).players[0];
+  const maxA = CFG.contract.negotiation.max_attempts;
+  s2c.negotiations = { attempts: { [faC.id]: { used: maxA, lastVerdict: "rejected" } }, cooldown: { [faC.id]: 99 } };
+  const cooled = buyPlayer(s2c, CFG, faC.id, { offer: K.askingPrice(faC, CFG) });
+  check("冷却期内即使出满额也被挡（不是靠概率挡人）", cooled.ok === false && cooled.verdict === "cooling", JSON.stringify(cooled));
+  check("被挡时阵容不变", s2c.club.players.length === 7);
+  store.save(s2c);
+  const s2d = store.load();
+  const afterReload = buyPlayer(s2d, CFG, faC.id, { offer: K.askingPrice(faC, CFG) });
+  check("刷新读档后仍在冷却（不能靠刷新拿到免费机会）",
+    afterReload.ok === false && afterReload.verdict === "cooling", JSON.stringify(afterReload));
+  // 「等一等就能再谈」不该靠改 week 来验：市场列表按周推导，
+  // 上一版把 week 跳到 99，球员已经换了一批，faC.id 自然「已售出」—— 断言测的是市场刷新而不是冷却。
+  // 直接验机制本身：tickLedger 推进周数后，还价记录与冷却都应消失。
+  const led = { attempts: { [faC.id]: { used: maxA, lastVerdict: "rejected", week: 0 } }, cooldown: { [faC.id]: 1 } };
+  check("当周：次数用满即被挡", K.attemptsUsed(led, faC.id, 0, 1) === maxA);
+  check("隔周：还价次数重置（等一等是可行策略）", K.attemptsUsed(led, faC.id, 2, 1) === 0);
+  const ticked = K.tickLedger(led, 2, 1);
+  check("tickLedger 把旧记录清掉（台账不会只增不减）",
+    Object.keys(ticked.attempts).length === 0 && Object.keys(ticked.cooldown).length === 0,
+    JSON.stringify(ticked));
+  check("tickLedger 保留当周记录", Object.keys(K.tickLedger(led, 0, 1).attempts).length === 1);
+
+  // 满额出价一定能成交（谈判是选项，不是门槛）
+  const s3 = fresh("FULLPRICE01", "全款队").save;
+  startSeason(s3, CFG);
+  s3.club.money = 5000;
+  const fa3 = marketList(s3, CFG).players[0];
+  const full = buyPlayer(s3, CFG, fa3.id, { offer: K.askingPrice(fa3, CFG) });
+  check("按要价满额出价必定成交", full.ok, full.why);
+
+  // 长约省转会费：同一球员签 4 年 vs 签 1 年
+  const s4 = fresh("FEECOMPARE", "长约队").save;
+  startSeason(s4, CFG);
+  s4.club.money = 9000;
+  const fa4a = marketList(s4, CFG).players[0];
+  const a1 = buyPlayer(s4, CFG, fa4a.id, { years: 1, offer: K.askingPrice(fa4a, CFG) });
+  const s5 = fresh("FEECOMPARE", "短约队").save;
+  startSeason(s5, CFG);
+  s5.club.money = 9000;
+  const fa4b = marketList(s5, CFG).players.find((p) => p.id === fa4a.id);
+  const a4 = buyPlayer(s5, CFG, fa4b.id, { years: 4, offer: K.askingPrice(fa4b, CFG) });
+  check("同一球员：4 年约的转会费低于 1 年约", a4.price < a1.price, `${a1.price} → ${a4.price}`);
+  check("但 4 年约的周薪更高", a4.contract.wage > a1.contract.wage, `${a1.contract.wage} → ${a4.contract.wage}`);
+  check("4 年约到期季更晚", a4.contract.expiresSeason > a1.contract.expiresSeason);
+
+  // --- 到期离队 + 守恒 ---
+  const s6 = fresh("EXPIRYSEED", "到期队").save;
+  // 人为把全员合同压到本季到期，制造最坏情况
+  s6.club.players.forEach((p) => { p.contract = K.makeContract(p.salary, 1, 1, p, CFG); });
+  s6.club.coach.contract = K.makeContract(s6.club.coach.salary, 1, 1, s6.club.coach, CFG);
+  startSeason(s6, CFG);
+  while (s6.season.week < 22) { setPlan(s6, CFG, "rest"); if (!playWeek(s6, CFG).ok) break; }
+  const before6 = s6.club.players.length;
+  const res6 = finishSeason(s6, CFG);
+  check("全员到期这一季结算成功", res6.ok, res6.why);
+  check("到期球员确实离队", res6.expired?.players?.length >= before6 - 5 || s6.club.players.length < before6,
+    `${before6} → ${s6.club.players.length}`);
+  check("阵容被掏空后由青训补到至少 5 人（能凑首发）", s6.club.players.length >= 5, `${s6.club.players.length}`);
+  check("补进来的青训球员也带合同", s6.club.players.every((p) => p.contract));
+  check("教练到期后进入无教练状态（不是抛错也不是自动续）", s6.club.coach === null);
+  check("无教练时战力仍可计算（教练项归零）", (() => {
+    const st = teamStrength(s6.club, { cfg: CFG, seed: s6.seed, round: 1 });
+    return Number.isFinite(st) && st > 0;
+  })(), String(teamStrength(s6.club, { cfg: CFG, round: 1 })));
+  check("lineup 已自愈：全部指向现存球员",
+    s6.club.lineup.length === 5 && s6.club.lineup.every((id) => s6.club.players.some((p) => p.id === id)),
+    s6.club.lineup.join(","));
+  check("守恒：全员到期这一季，金字塔各级队伍数不变", res6.pyramidCheck.ok, res6.pyramidCheck.problems.join(";"));
+  check("守恒：我的俱乐部仍在金字塔里占一个坐标", (() => {
+    const pos = s6.club;
+    return pos.tier >= 1 && pos.tier <= 7 && pos.league >= 0 && pos.slot >= 0 && pos.slot < 12;
+  })(), JSON.stringify({ t: s6.club.tier, l: s6.club.league, s: s6.club.slot }));
+
+  // 无教练也能继续打下一季
+  startSeason(s6, CFG);
+  const wk = playWeek(s6, CFG);
+  check("无教练状态下下一季能正常开赛", wk.ok, wk.why);
+
+  // --- 存档往返 ---
+  store.save(s6);
+  const back6 = store.load();
+  check("读档后合同跟着存下来", JSON.stringify(back6.club.players.map((p) => p.contract?.expiresSeason))
+    === JSON.stringify(s6.club.players.map((p) => p.contract?.expiresSeason)));
+  check("读档后 lineup 一致", JSON.stringify(back6.club.lineup) === JSON.stringify(s6.club.lineup));
+  check("读档后无教练状态保持", back6.club.coach === null);
+  check("读档后谈判台账一致", JSON.stringify(back6.negotiations || {}) === JSON.stringify(s6.negotiations || {}));
+
+  // --- 连打 6 季：阵容不会枯竭 ---
+  const s7 = fresh("LONGRUNSEED", "长跑队").save;
+  let minSquad = 99, seasons = 0, brokeRule = false;
+  for (let i = 0; i < 6; i++) {
+    startSeason(s7, CFG);
+    let w = 0;
+    while (s7.season.week < 22) {
+      const five = [...s7.club.players].sort((a, b) => b.skill - a.skill).slice(0, 5);
+      setPlan(s7, CFG, five.reduce((a, p) => a + p.stamina, 0) / 5 < 62 ? "rest" : "training");
+      if (s7.scout && s7.club.money > s7.scout.price * 3 && s7.club.players.length < 11) signRookie(s7, CFG);
+      else if (s7.scout) declineRookie(s7);
+      if (!playWeek(s7, CFG).ok) break;
+      w++;
+    }
+    const res = finishSeason(s7, CFG);
+    if (!res.ok) { brokeRule = res.why; break; }
+    seasons++;
+    minSquad = Math.min(minSquad, s7.club.players.length);
+    if (!res.pyramidCheck.ok) { brokeRule = "第 " + (i + 1) + " 季守恒失败"; break; }
+  }
+  check("连打 6 季全部结算成功", seasons === 6, brokeRule);
+  check(`6 季中阵容从未掉到 5 人以下（最低 ${minSquad} 人）`, minSquad >= 5);
+  check("6 季后仍有有效首发", s7.club.lineup.length === 5
+    && s7.club.lineup.every((id) => s7.club.players.some((p) => p.id === id)));
+  check("6 季后仍在金字塔内", s7.club.tier >= 1 && s7.club.tier <= 7, `第 ${s7.club.tier} 级`);
+  console.log(`     6 季轨迹：${s7.season.year - 1} 季 · 第 ${s7.club.tier} 级 · 资金 ${s7.club.money} 万 · 阵容 ${s7.club.players.length} 人`);
 }
 
 console.log(`\n${fail === 0 ? "✅ 全部通过" : "⛔ 有失败"}：${pass} 通过 / ${fail} 失败`);

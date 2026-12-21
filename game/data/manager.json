@@ -149,5 +149,35 @@
       "retire_age": 38
     }
   },
-  "season_length_weeks": 22
+  "season_length_weeks": 22,
+  "contract": {
+    "years_options": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "default_years": 2,
+    "long_deal_discount": 0.12,
+    "short_fee_premium": 0.15,
+    "long_wage_premium": 0.08,
+    "short_wage_discount": 0.04,
+    "wage_mul_bounds": [
+      0.6,
+      1.6
+    ],
+    "fee_mul_bounds": [
+      0.45,
+      1.8
+    ],
+    "expiring_mul": 0.25,
+    "sell_divisor": 42,
+    "negotiation": {
+      "max_attempts": 3,
+      "cooldown_weeks": 1,
+      "counter_ratio": 0.94,
+      "years_patience": 0.03
+    },
+    "note": "长约省转会费但周薪贵（对方乐意锁定、球员要保障）；短约反之。谈判接受率按 出价/要价 的分段表，低于最低档直接拒且不消耗还价次数。"
+  }
 }
