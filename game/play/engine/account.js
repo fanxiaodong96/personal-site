@@ -19,6 +19,7 @@
 import { baseClub, clubId, leaguesAt, CLUBS_PER_LEAGUE } from "./world.js";
 import { derive, int, pick, hash32 } from "./rng.js";
 import { COUNTRY_BY_ID, regionsOf } from "./names.js";
+import { autoLineup } from "./lineup.js";
 
 export const SAVE_VERSION = 1;
 export const START_TIER = 7;
@@ -109,7 +110,10 @@ export function createGame(form, seedCode, cfg) {
     league: 0,
     slot: 0,
     players,
+    // 开局就给定 lineup（自动排：位置覆盖下取最强），而不是留空让每处判空。
+    // 留空的话「玩家还没排」和「玩家排了又失效」两种状态就无法区分。
     coach: { ...tpl.coach, id: `${MY_ID}-coach` },
+    lineup: autoLineup({ players }),
     money: cfg?.finance?.start_money ?? 120,
   };
 

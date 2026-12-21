@@ -11,6 +11,7 @@
  */
 
 import { baseClub, clubId, leaguesAt, CLUBS_PER_LEAGUE, teamStrength, freeAgents, coachMarket, scoutRookie } from "./engine/world.js";
+import { startersOf, autoLineup, normalizeLineup, lineupFit, lineupReport, validateLineup, POSITIONS } from "./engine/lineup.js";
 import { playLeagueSeason, playFullPyramid, doubleRoundRobin, standings, WIN_POINTS, LOSS_POINTS } from "./engine/season.js";
 import { simulateMatch } from "./engine/match.js";
 import { MY_ID, MY_COORD, START_TIER, clubAt, coordOf, getClub, myLeagueCoords, createGame } from "./engine/account.js";
@@ -160,8 +161,10 @@ function applyFatigue(club, m, cfg) {
   // 只有首发吃比赛疲劳：替补坐着就该歇着。
   // 上一版对全队 7 人都扣、且没有自然恢复项，22 周后主力必然见底 ——
   // 体能本来是用来制造「练还是歇」取舍的杠杆，结果变成无条件惩罚。
-  const n = p.starters ?? 5;
-  const starters = new Set([...club.players].sort((a, b) => b.skill - a.skill).slice(0, n).map((x) => x.id));
+  // 首发现在来自 lineup，而不是「技能前 5」：玩家轮休主力时，
+  // 疲劳必须落在真正上场的那几个人身上，否则轮休没有代价。
+  const { ids } = startersOf(club);
+  const starters = new Set(ids);
   for (const pl of club.players) {
     if (!starters.has(pl.id)) continue;
     pl.stamina = Math.max(p.min_stamina ?? 20, Math.min(100, pl.stamina - cost));
@@ -210,10 +213,50 @@ function matchFnById(save, cfg, fx, w) {
 
 /* ---------------- 周中安排 ---------------- */
 
+/**
+ * 阵容变动后收拾 lineup：剔除已不存在的球员、不足 5 人则用自动排阵补齐。
+ *
+ * 必要性：卖掉、退役、签新秀都会让存档里的 lineup 残留失效 id。
+ * startersOf 也能兜住（否则比赛会卡），但那是「算的时候修」——
+ * 存档里留脏数据会让下次读档看到一份不存在的阵容，排查时极易误导。
+ */
+function touchLineup(save) {
+  if (!save.club.lineup || !save.club.lineup.length) {
+    save.club.lineup = autoLineup(save.club);
+    return;
+  }
+  save.club.lineup = normalizeLineup(save.club, save.club.lineup);
+}
+
+/**
+ * 玩家手动排首发。
+ *
+ * 为什么不默默修正非法阵容：那是玩家的控制权，不是系统该臆断的事。
+ * 非法就逐条报错，让界面把原因显示出来；但一旦存进存档的 lineup 因
+  卖掉/退役而失效，startersOf 会自动归一化 —— 那种失效不是玩家的选择。
+ */
+export function setLineup(save, cfg, ids) {
+  const v = validateLineup(save.club, ids);
+  if (!v.ok) return { ok: false, errors: v.errors };
+  save.club.lineup = normalizeLineup(save.club, ids);
+  const rep = lineupReport(save.club, save.club.lineup);
+  const fit = lineupFit(save.club, save.club.lineup);
+  pushLog(save, `调整首发：${rep.map((r) => `${r.slot} ${r.name}${r.kind === "native" ? "" : `（${r.from} 顶替）`}`).join("、")}，位置适配 ${(fit * 100).toFixed(0)}%。`);
+  return { ok: true, fit, report: rep };
+}
+
+/** 交回自动排阵（按位置覆盖取最强） */
+export function autoSetLineup(save, cfg) {
+  save.club.lineup = autoLineup(save.club);
+  const fit = lineupFit(save.club, save.club.lineup);
+  pushLog(save, `交回自动排阵，位置适配 ${(fit * 100).toFixed(0)}%。`);
+  return { ok: true, fit, ids: save.club.lineup };
+}
+
 export function setPlan(save, cfg, kind) {
   const p = cfg?.player_model || {};
-  const n = p.starters ?? 5;
-  const starterIds = new Set([...save.club.players].sort((a, b) => b.skill - a.skill).slice(0, n).map((x) => x.id));
+  // 训练对象 = 首发，而不是「技能前 5」：玩家想练谁，得先让他进首发。
+  const starterIds = new Set(startersOf(save.club).ids);
 
   if (kind === "training") {
     const nx = derive(save.seed, "train", save.season.year, save.season.week);
@@ -255,6 +298,7 @@ export function signRookie(save, cfg) {
   save.club.money -= r.price;
   save.club.players.push({ ...r, id: `${MY_ID}-p${save.club.players.length}_${save.season.year}` });
   save.scout = null;
+  touchLineup(save);
   pushLog(save, `签下新秀 ${r.name}，花 ${r.price} 万。`);
   return { ok: true };
 }
@@ -290,6 +334,7 @@ export function buyPlayer(save, cfg, faId) {
   save.club.money -= fa.price;
   save.club.players.push({ ...fa, id: `${MY_ID}-buy${save.club.players.length}_${faId}` });
   list.players = list.players.filter((p) => p.id !== faId);
+  touchLineup(save);
   pushLog(save, `签下自由球员 ${fa.name}，花 ${fa.price} 万。`);
   return { ok: true };
 }
@@ -316,6 +361,7 @@ export function sellPlayer(save, cfg, pid) {
   const price = Math.round((p.skill * p.skill) / 42 * float(derive(save.seed, "sell", pid), 0.8, 1.1));
   save.club.players.splice(i, 1);
   save.club.money += price;
+  touchLineup(save);
   pushLog(save, `卖掉 ${p.name}，收回 ${price} 万。`);
   return { ok: true, price };
 }
@@ -404,7 +450,7 @@ function applyAging(save, cfg) {
       id: `${MY_ID}-youth${kept.length}_${save.season.year}`,
       name: `青训球员 ${kept.length + 1}`,
       countryId: save.club.countryId,
-      pos: ["PG", "SG", "SF", "PF", "C"][kept.length % 5],
+      pos: POSITIONS[kept.length % 5],
       age: 19,
       skill,
       scoring: skill, playmaking: skill, defense: skill,
@@ -415,6 +461,7 @@ function applyAging(save, cfg) {
     notes.push("从青训补进一名球员");
   }
   save.club.players = kept;
+  touchLineup(save);
   return notes.join("；");
 }
 

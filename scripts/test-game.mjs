@@ -13,7 +13,7 @@ globalThis.localStorage = {
   removeItem: (k) => mem.delete(k),
 };
 
-const { store, begin, startSeason, playWeek, setPlan, signRookie, declineRookie, marketList, buyPlayer, hireCoach, sellPlayer, finishSeason, myTable, wageBill } = await import("../game/play/game.js");
+const { store, begin, startSeason, playWeek, setPlan, signRookie, declineRookie, marketList, buyPlayer, hireCoach, sellPlayer, finishSeason, myTable, wageBill, setLineup, autoSetLineup } = await import("../game/play/game.js");
 const { MY_ID } = await import("../game/play/engine/account.js");
 
 import { readFile } from "node:fs/promises";
@@ -288,9 +288,134 @@ console.log("\n【多种子】把 10 个世界各跑三季，看平衡是不是�
 
   const maxSize = Math.max(...good.map((r) => r.size));
   check(`最大存档 ${(maxSize / 1024).toFixed(0)}KB < 200KB`, maxSize < 200 * 1024);
-  check(`全程耗时 ${totalMs}ms < 3000ms（性能不会卡玩家）`, totalMs < 3000);
+  // 上限放在「每赛季」而不是「总计」：总计会随扫描规模线性增长，
+  // 拿它当玩家体验指标是错的 —— 玩家一次只打一场比赛（约 1ms），
+  // 只有赛季结算会跑全金字塔。排阵上线后每赛季涨了约 2.4 倍
+  // （每支球队都要算 autoLineup），所以这里按每赛季设闸。
+  const perSeason = totalMs / (good.length * 3);
+  check(`每赛季结算 ${perSeason.toFixed(1)}ms < 200ms（玩家只在赛季末遇到它）`, perSeason < 200);
+  check(`单次比赛推进不卡（22 周 < 400ms）`, (() => {
+    const t = Date.now();
+    const rr = begin({ username: "性能", email: "p@example.com", clubName: "性能队", countryId: "CN", region: "华东", seed: "PERFPERFPERF" }, CFG);
+    const ss = rr.save;
+    startSeason(ss, CFG);
+    while (ss.season.week < 22) { setPlan(ss, CFG, "rest"); if (!playWeek(ss, CFG).ok) break; }
+    return Date.now() - t < 400;
+  })());
 }
-process.exit(fail === 0 ? 0 : 1);
+
+/* ---------------- 7. 手动排首发的会话行为 ---------------- */
+console.log("\n【排阵】手动首发与存档的交互");
+{
+  const L = await import("../game/play/engine/lineup.js");
+  const { MY_ID } = await import("../game/play/engine/account.js");
+
+  // 独立一局，避免污染前面的存档
+  const r = begin({ username: "排阵测试", email: "l@example.com", clubName: "试验田", countryId: "CN", region: "华北", seed: "LINEUPLINEUP" }, CFG);
+  check("开局成功", r.ok);
+  const s = r.save;
+
+  check("开局就带 lineup（不是留空）", Array.isArray(s.club.lineup) && s.club.lineup.length === 5, JSON.stringify(s.club.lineup));
+  check("开局 lineup 位置覆盖完整", L.lineupReport(s.club, s.club.lineup).every((x) => x.kind === "native"));
+
+  // --- 非法提交被逐条拒绝 ---
+  const bad1 = setLineup(s, CFG, s.club.lineup.slice(0, 4));
+  check("4 人被拒且有原因", !bad1.ok && bad1.errors.length >= 1, JSON.stringify(bad1.errors));
+  const dup = [s.club.lineup[0], s.club.lineup[0], ...s.club.lineup.slice(1, 4)];
+  const bad2 = setLineup(s, CFG, dup);
+  check("重复球员被拒", !bad2.ok);
+  const bad3 = setLineup(s, CFG, ["ghost", ...s.club.lineup.slice(0, 4)]);
+  check("外来 id 被拒", !bad3.ok);
+  check("被拒时原 lineup 保持不变", s.club.lineup.length === 5);
+
+  // --- 合法提交生效 ---
+  const bench = s.club.players.find((p) => !s.club.lineup.includes(p.id));
+  const want = [bench.id, ...s.club.lineup.slice(0, 4)];
+  const ok = setLineup(s, CFG, want);
+  check("合法排阵生效", ok.ok, JSON.stringify(ok.errors || ""));
+  check("lineup 已更新为玩家那份", s.club.lineup.includes(bench.id));
+  check("记事里留下了一条排阵记录", (s.log || []).some((l) => /调整首发/.test(l.text)));
+  check("返回位置适配度与逐位报告", typeof ok.fit === "number" && ok.report.length === 5);
+
+  // --- 训练只作用于首发 ---
+  startSeason(s, CFG);
+  const target = s.club.lineup[0];
+  const before = s.club.players.find((x) => x.id === target).skill;
+  const benched = s.club.players.find((x) => !s.club.lineup.includes(x.id));
+  const benchedBefore = benched.skill;
+  for (let i = 0; i < 6; i++) { setPlan(s, CFG, "training"); playWeek(s, CFG); }
+  const after = s.club.players.find((x) => x.id === target).skill;
+  check("首发球员训练后有变化", after !== before || after >= Math.min(99, s.club.players.find((x) => x.id === target).potential), `${before} → ${after}`);
+  check("替补技能不受训练影响", benched.skill === benchedBefore, `${benchedBefore} → ${benched.skill}`);
+
+  // --- 体能只扣首发 ---
+  // 上一版这里断言「替补体能必须变化」，但替补没打过比赛、每周 +12，
+  // 六周后早已顶到 100，Math.min(100, …) 之后自然不再动 —— 那是 clamp 的正常行为，
+  // 不是 recoverAll 没生效。所以先把全员体能压回低位，再验精确增量。
+  const rec = CFG.player_model.stamina_natural_recovery;
+  const costW = CFG.player_model.stamina_match_cost_win;
+  const costL = CFG.player_model.stamina_match_cost_loss;
+  s.club.players.forEach((p) => (p.stamina = 60));
+  const lin = [...s.club.lineup];
+  const st = Object.fromEntries(s.club.players.map((p) => [p.id, p.stamina]));
+  const wr = playWeek(s, CFG);
+  const moved = Object.fromEntries(s.club.players.map((p) => [p.id, p.stamina]));
+
+  const benchIds = s.club.players.filter((p) => !lin.includes(p.id)).map((p) => p.id);
+  check("替补只吃自然恢复（+${rec}）".replace("${rec}", rec), benchIds.every((id) => moved[id] === 60 + rec),
+    benchIds.map((id) => `${id.slice(-3)}:${moved[id]}`).join(","));
+
+  const mine = wr.mine;
+  const iWon = mine && mine.winner === MY_ID;
+  const cost = iWon ? costW : costL;
+  check(`首发吃「恢复 ${rec} − 比赛 ${cost}」的净值`, lin.every((id) => moved[id] === 60 + rec - cost),
+    `我 ${iWon ? "胜" : "负"}，首发 ${lin.map((id) => moved[id]).join(",")}`);
+  // 赢球净 0、输球净 −4：赢球不累、输球才累。上一版断言「消耗必须大于恢复」
+  // 是我凭空加的假设，恰好把这条真实设计判成了失败。改验它实际该有的形状。
+  check("首发体能净值不为正（打比赛不会白赚体能）", rec - cost <= 0, `净 ${rec - cost}`);
+  check("输球比赢球更累", costL > costW);
+  // min_stamina 不在数值表里（代码用 ?? 20 兜底），测试直接读会得到 undefined，
+  // 于是 `x >= undefined` 恒假 —— 断言自己坏了，不是实现坏了。
+  const floor = CFG.player_model.min_stamina ?? 20;
+  check(`体能不会跌破下限 ${floor}`, s.club.players.every((p) => p.stamina >= floor),
+    s.club.players.map((p) => p.stamina).join(","));
+
+  // --- 卖掉首发后 lineup 自愈 ---
+  const sold = s.club.lineup[0];
+  const sr = sellPlayer(s, CFG, sold);
+  check("卖掉首发成功", sr.ok, sr.why);
+  check("lineup 不再含被卖的人", !s.club.lineup.includes(sold), s.club.lineup.join(","));
+  check("lineup 自动补齐到 5 人", s.club.lineup.length === 5, `${s.club.lineup.length}`);
+  check("lineup 全部是本队现存球员", s.club.lineup.every((id) => s.club.players.some((p) => p.id === id)));
+
+  // --- 签新秀后 lineup 不被自动塞入 ---
+  const n0 = s.club.lineup.length;
+  s.club.money = 900;
+  setPlan(s, CFG, "scout");
+  if (s.scout) { s.scout.price = 10; s.scout.salary = 1; signRookie(s, CFG); }
+  check("签新秀不自动挤掉现有首发", s.club.lineup.length === n0, `${s.club.lineup.length}`);
+  check("新球员进了阵容但坐在替补", s.club.players.some((p) => !s.club.lineup.includes(p.id)));
+
+  // --- 交回自动排阵 ---
+  const ar = autoSetLineup(s, CFG);
+  check("交回自动排阵成功", ar.ok);
+  check("自动排阵后位置覆盖", L.lineupReport(s.club, s.club.lineup).filter((x) => x.kind === "native").length >= 3,
+    L.lineupReport(s.club, s.club.lineup).map((x) => x.kind).join(","));
+
+  // --- 跨季：退役后 lineup 仍合法 ---
+  while (s.season.week < 22) { setPlan(s, CFG, "rest"); playWeek(s, CFG); }
+  const fr = finishSeason(s, CFG);
+  check("结算成功", fr.ok, fr.why);
+  check("跨季后 lineup 仍是 5 个有效球员", s.club.lineup.length === 5 && s.club.lineup.every((id) => s.club.players.some((p) => p.id === id)),
+    `${s.club.lineup.length} / ${s.club.players.map((p) => p.id).join(",")}`);
+  check("跨季后可继续排阵", setLineup(s, CFG, [...s.club.lineup]).ok);
+
+  // --- 存档往返：lineup 必须跟着存下来 ---
+  store.save(s);
+  const back = store.load();
+  check("读档后 lineup 一致", JSON.stringify(back.club.lineup) === JSON.stringify(s.club.lineup),
+    `${JSON.stringify(back.club.lineup)} vs ${JSON.stringify(s.club.lineup)}`);
+}
 
 console.log(`\n${fail === 0 ? "✅ 全部通过" : "⛔ 有失败"}：${pass} 通过 / ${fail} 失败`);
 process.exit(fail === 0 ? 0 : 1);

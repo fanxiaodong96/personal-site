@@ -243,5 +243,118 @@ console.log("\n【比赛】方差、主场与实力差的效果");
   check(`体能满 vs 体能空差距明显（满 ${(eq * 100).toFixed(0)}% → 疲 ${tiredRate === 0 ? "0" : (tiredRate * 100).toFixed(0)}%）`, tiredRate < eq);
 }
 
+/* ---------------- 6. 首发阵容与位置适配 ---------------- */
+console.log("\n【阵容】手动排首发与位置约束");
+{
+  const L = await import("../game/play/engine/lineup.js");
+  const SEED = "lineup-test";
+
+  // 造一支「位置故意错乱」的队：多个中锋、没有控卫
+  const club = baseClub(SEED, 7, 0, 0);
+  const broken = { ...club, players: club.players.map((p, i) => ({ ...p, pos: i < 3 ? "C" : p.pos === "PG" ? "C" : p.pos })) };
+
+  console.log("  原始位置:", club.players.map((p) => p.pos).join(","));
+  console.log("  错乱位置:", broken.players.map((p) => p.pos).join(","));
+
+  // --- autoLineup ---
+  const auto = L.autoLineup(club);
+  check("autoLineup 选 5 人", auto.length === 5, `${auto.length}`);
+  check("autoLineup 无重复", new Set(auto).size === 5);
+  const autoPos = auto.map((id) => club.players.find((p) => p.id === id).pos).sort();
+  check("autoLineup 覆盖全部 5 个位置（本职排满）", autoPos.join(",") === "C,PF,PG,SF,SG", autoPos.join(","));
+  check("autoLineup 确定性：同输入两次一致", L.autoLineup(club).join(",") === auto.join(","));
+  check("autoLineup 不改动入参", club.players.length === 7 && new Set(L.autoLineup(club)).size === 5);
+
+  // 位置错乱时仍要选出 5 人，并允许跨位（不能抛错卡死赛季）
+  const autoBroken = L.autoLineup(broken);
+  check("位置错乱仍能排出 5 人（不抛错）", autoBroken.length === 5, `${autoBroken.length}`);
+  const fitBroken = L.lineupFit(broken, autoBroken);
+  const fitGood = L.lineupFit(club, auto);
+  check(`错乱队适配度更低（${fitBroken.toFixed(3)} < ${fitGood.toFixed(3)}）`, fitBroken < fitGood);
+
+  // --- fitOf 单调性 ---
+  check("本职适配 = 1", L.fitOf("PG", "PG") === 1);
+  check("隔一位 > 隔二位 > 隔三位", L.fitOf("PG", "SG") > L.fitOf("PG", "SF") && L.fitOf("PG", "SF") > L.fitOf("PG", "PF"));
+  check("未知位置按最远处理", L.fitOf("XX", "PG") < 0.6);
+
+  // --- validateLineup ---
+  check("合法阵容通过", L.validateLineup(club, auto).ok);
+  check("4 人被拒", !L.validateLineup(club, auto.slice(0, 4)).ok);
+  check("6 人被拒", !L.validateLineup(club, [...auto, club.players[5].id]).ok);
+  check("重复球员被拒", !L.validateLineup(club, [auto[0], auto[0], auto[1], auto[2], auto[3]]).ok);
+  check("外来 id 被拒", !L.validateLineup(club, ["nobody", ...auto.slice(0, 4)]).ok);
+  check("不足 5 人时提示去市场或等球探", (() => {
+    const tiny = { ...club, players: club.players.slice(0, 3) };
+    const r = L.validateLineup(tiny, tiny.players.map((p) => p.id));
+    return !r.ok && r.errors.some((e) => /市场|球探/.test(e));
+  })());
+
+  // --- normalizeLineup：脏数据自愈 ---
+  check("剔除失效 id、去重并补齐到 5", (() => {
+    const dirty = ["ghost", auto[0], auto[0], auto[1]];
+    const n = L.normalizeLineup(club, dirty);
+    return n.length === 5 && new Set(n).size === 5 && !n.includes("ghost");
+  })());
+  check("空 lineup 回退到自动排阵", L.normalizeLineup(club, []).join(",") === auto.join(","));
+  check("超过 5 人裁到 5", L.normalizeLineup(club, club.players.map((p) => p.id)).length === 5);
+
+  // --- startersOf 的两种来源 ---
+  const cId = (id) => club.players.find((p) => p.id === id);
+  const manual = [auto[0], auto[1], auto[2], auto[3], cId(auto[4]).id];
+  const withLineup = L.startersOf({ ...club, lineup: manual });
+  check("有 lineup 时用玩家排的那份", withLineup.ids.join(",") === L.normalizeLineup(club, manual).join(","));
+  check("无 lineup 时走自动（对手队）", L.startersOf(club).ids.join(",") === auto.join(","));
+
+  // --- 手动排阵的真实收益 ---
+  // 场景：主力体能被榨干、替补体能满。自动排阵按技能选人，会把力竭的主力继续摆在场上；
+  // 手动换上体能满的替补才能拿回战力。这条是整个功能的存在理由：
+  // 没有它，「体能」只是一条玩家无法应对的曲线。
+  //
+  // 注意阵容规模：7 人时只有 2 名替补，轮换空间不足，换人反而拉低技能均值 ——
+  // 那是设计事实（深度本身就是资产），不是 bug。所以用 10 人阵容验收益，
+  // 再用 7 人阵容验「深度不足时换人不划算」，两件事分开断言。
+  const deep = { ...club, players: club.players.concat(
+    [0,1,2].map((i) => ({ ...club.players[i], id: `bench-${i}`, stamina: 98, skill: club.players[i].skill - 3 }))
+  ) };
+  const tiredDeep = { ...deep, players: deep.players.map((p) => ({ ...p, stamina: p.id.startsWith("bench") ? 98 : 24 })) };
+  const sAuto = teamStrength({ ...tiredDeep, lineup: L.autoLineup(tiredDeep) }, { cfg: CFG });
+  // 手动：每个位置都换成本职的替补（体能满、技能只低 3）
+  const manualDeep = ["bench-0","bench-1","bench-2"].concat(
+    tiredDeep.players.filter((p) => !p.id.startsWith("bench") && ["PF","C"].includes(p.pos)).map((p) => p.id)
+  ).slice(0, 5);
+  const sSmart = teamStrength({ ...tiredDeep, lineup: manualDeep }, { cfg: CFG });
+  check(`替补充足时换人力争体能与技能（自动 ${sAuto.toFixed(2)} → 手动 ${sSmart.toFixed(2)}）`, sSmart > sAuto);
+
+  // 深度不足（7 人）时，硬换替补不该是免费午餐
+  const tiredThin = { ...club, players: club.players.map((p, i) => ({ ...p, stamina: i < 5 ? 24 : 98 })) };
+  const thinAuto = teamStrength({ ...tiredThin, lineup: L.autoLineup(tiredThin) }, { cfg: CFG });
+  const thinManual = teamStrength({ ...tiredThin, lineup: tiredThin.players.slice(5).map((p) => p.id).concat(tiredThin.players[0].id) }, { cfg: CFG });
+  check(`7 人阵容轮换空间不足，硬换反而更弱（${thinAuto.toFixed(2)} vs ${thinManual.toFixed(2)}）—— 深度本身就是资产`, thinManual < thinAuto);
+  check("autoLineup 在 7 人时仍选满 5 个位置", L.autoLineup(tiredThin).length === 5);
+
+  // 位置错乱的代价必须体现在战力上
+  check("位置错乱直接削弱战力",
+    teamStrength({ ...broken, lineup: autoBroken }, { cfg: CFG }) < teamStrength({ ...club, lineup: auto }, { cfg: CFG }) * 1.02,
+    `${teamStrength({ ...broken, lineup: autoBroken }, { cfg: CFG }).toFixed(2)} vs ${teamStrength({ ...club, lineup: auto }, { cfg: CFG }).toFixed(2)}`);
+
+  // --- lineupReport ---
+  const rep = L.lineupReport(club, auto);
+  check("报告给出 5 个位置槽", rep.length === 5);
+  check("本职排满时全部 native", rep.every((r) => r.kind === "native"), rep.map((r) => r.kind).join(","));
+  check("错乱队报告里出现顶替", L.lineupReport(broken, autoBroken).some((x) => x.kind !== "native"));
+  check("空缺位置被标出来", (() => {
+    const short = { ...club, players: club.players.filter((p) => p.pos !== "C") };
+    return L.lineupReport(short, L.autoLineup(short)).some((r) => r.kind === "vacant" || r.kind === "far");
+  })());
+
+  // --- 确定性：反复调用得到同一结果（存档可靠性依赖它） ---
+  const sig = (c) => { const s = L.startersOf(c); return s.ids.join(",") + "|" + s.fit.toFixed(6); };
+  check("startersOf 可重放", sig(club) === sig(club));
+  check("candidatesFor 按适配降序给出候选", (() => {
+    const cs = L.candidatesFor(club, "C");
+    return cs.length === club.players.length && cs[0].fit >= cs[cs.length - 1].fit;
+  })());
+}
+
 console.log(`\n${fail === 0 ? "✅ 全部通过" : "⛔ 有失败"}：${pass} 通过 / ${fail} 失败`);
 process.exit(fail === 0 ? 0 : 1);

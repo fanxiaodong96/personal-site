@@ -16,6 +16,7 @@
 
 import { derive, int, float, pick, weighted, sample, hash32 } from "./rng.js";
 import { COUNTRIES, COUNTRY_BY_ID, TEAM_WORDS } from "./names.js";
+import { startersOf, POSITIONS } from "./lineup.js";
 
 /* ---------------- 俱乐部坐标 ---------------- */
 
@@ -90,8 +91,6 @@ function clubName(seed, tier, league, slot) {
 }
 
 /* ---------------- 球员 ---------------- */
-
-const POSITIONS = ["PG", "SG", "SF", "PF", "C"];
 
 /**
  * 7 人阵容的位置分配：先保证 5 个位置各有一人（否则阵容不合理），
@@ -200,12 +199,15 @@ export function baseClub(seed, tier, league, slot) {
 }
 
 /**
- * 球队战力：主力 5 人的加权能力 + 教练加成 + 体能系数。
- * 主力按 skill 取前 5（v1 不做手动轮换，先把联赛跑通）。
+ * 球队战力：首发 5 人的加权能力 × 教练加成 × 体能系数 × 位置适配度。
+ *
+ * 首发来自 lineup（玩家排的）或 autoLineup（对手），不再是笼统的「技能前 5」——
+ * 后者会排出两个中锋、零控卫，让位置形同虚设。
+ * 适配度作为乘数：让分卫去打中锋会实打实地削弱球队，而不是被系统默默避开。
  */
 export function teamStrength(club, opts = {}) {
   const cfg = opts.cfg;
-  const starters = [...club.players].sort((a, b) => b.skill - a.skill).slice(0, 5);
+  const { players: starters, fit } = startersOf(club);
   if (!starters.length) return 0;
 
   const avgSkill = starters.reduce((s, p) => s + p.skill, 0) / starters.length;
@@ -226,7 +228,7 @@ export function teamStrength(club, opts = {}) {
 
   const ws = cfg?.match?.strength_weight_skill ?? 0.75;
   const wc = cfg?.match?.strength_weight_coach ?? 0.25;
-  return (avgSkill * ws + club.coach.bonus * wc) * staminaFactor;
+  return (avgSkill * ws + club.coach.bonus * wc) * staminaFactor * fit;
 }
 
 /** 全联盟俱乐部坐标列表（tier/league/slot），用于遍历而不实体化 */
