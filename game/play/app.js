@@ -12,6 +12,7 @@
 import * as G from "./game.js";
 import * as L from "./engine/lineup.js";
 import * as K from "./engine/contract.js";
+import * as FN from "./engine/finance.js";
 import { COUNTRY_OPTIONS, regionsOf } from "./engine/names.js";
 import { MY_ID } from "./engine/account.js";
 
@@ -176,6 +177,17 @@ function enterGame() {
     render();
   });
 
+  $("g-expand").addEventListener("click", () => {
+    const cx = FN.canExpand(save.club, CFG);
+    if (!cx.ok) { lineupMsg(cx.why || "现在不能扩建"); return; }
+    save.club.money -= cx.cost;
+    save.club.capacity = +((Number(save.club.capacity) || 0) + cx.step).toFixed(2);
+    G.logEvent(save, `扩建球场：花 ${cx.cost} 万，容量提到 ${save.club.capacity} 万座。`);
+    persist();
+    render();
+    lineupMsg(`已扩建到 ${save.club.capacity} 万座。赞助不受影响（买的是曝光），只有门票上限提高。`);
+  });
+
   $("g-auto").addEventListener("click", () => {
     const r = G.autoSetLineup(save, CFG);
     persist();
@@ -230,6 +242,7 @@ function render() {
   $("g-wage").textContent = `${G.wageBill(save, CFG)} 万/周`;
   $("g-record").textContent = me ? `${me.won} 胜 ${me.lost} 负` : "—";
   $("g-rank").textContent = me ? `第 ${me.rank} 名` : "—";
+  $("g-fans").textContent = `${(save.club.fans ?? 0).toFixed(2)} 万 · 容量 ${(save.club.capacity ?? 0).toFixed(1)} 万`;
   $("g-seed").textContent = pretty(save.seed);
 
   renderWeek();
@@ -284,6 +297,8 @@ function renderWeek() {
   } else {
     nextBox.textContent = "本周没有我的比赛";
   }
+
+  renderFinance();
 
   // 球探报告
   const box = $("g-scoutbox");
@@ -500,7 +515,60 @@ function negotiateRow(entity, { label, onSign }) {
 
   wrap.append(yrs, offer, info, btn);
   return wrap;
-}function lineupMsg(text) {
+}/**
+ * 财政面板：本周三源明细 + 上座/溢出 + 扩建决策。
+ * 溢出（想看但装不下）是扩建的唯一依据，所以两处必须同屏显示。
+ */
+function renderFinance() {
+  const c = save.club;
+  const fc = FN.seasonForecast(c, CFG);
+  const interest = FN.interestOf(c, CFG);
+  const att = FN.attendanceOf(c, CFG);
+  const want = (Number(c.fans) || 0) * interest;
+  const overflow = Math.max(0, want - att);
+
+  const t = $("g-finance");
+  t.replaceChildren();
+  head(t, ["来源", "本周", "一季预估", "说明"]);
+  const bw = FN.broadcastWeekly(c, CFG);
+  const rows = [
+    ["赞助", FN.sponsorRevenue(c, CFG), fc.sponsor, `${c.fans.toFixed(2)} 万球迷 × ${CFG.finance.sponsor_rate} × 级别 ×${FN.tierMult(c.tier, CFG).toFixed(1)}`],
+    ["门票", FN.ticketRevenue(c, CFG, { isHome: true }), fc.ticket, `上座 ${att.toFixed(2)} 万 × ${CFG.finance.ticket_price_base} × 级别（仅主场 11 场）`],
+    ["转播分成", bw, fc.broadcast, `联赛统一分配、与战绩无关的保底：${CFG.finance.broadcast_base} 万 × 级别 ÷ 22 周。按周发是为了接住客场周的现金流缺口`],
+    ["名次奖金", "—", FN.seasonPrize(6, c.tier, CFG), `季末按名次发；第 1 名另有升级奖 ${CFG.finance.promotion_bonus} 万，附加赛晋级 ${CFG.finance.playoff_bonus} 万`],
+    ["工资", -wageNow(), -wageNow() * 22, `${c.players.length} 名球员 + 教练的合同周薪`],
+  ];
+  rows.forEach(([name, week, season, note]) => {
+    const tr = t.insertRow();
+    cell(tr, name);
+    const tdW = cell(tr, week === "—" ? "—" : `${week > 0 ? "+" : ""}${week} 万`);
+    if (typeof week === "number" && week < 0) tdW.className = "danger";
+    cell(tr, season === "—" ? "—" : `${season > 0 ? "+" : ""}${season} 万`);
+    cell(tr, note);
+  });
+
+  // 溢出提示：扩建的唯一触发条件
+  const ov = $("g-overflow");
+  if (overflow > 0.05) {
+    ov.textContent = `⚠️ ${overflow.toFixed(2)} 万球迷想看但球场装不下 —— 扩建后每场约多收 ${Math.round(fc.ticketGainPerGame)} 万。`;
+    ov.className = "hint danger";
+  } else {
+    ov.textContent = `球场还有空位（想看 ${want.toFixed(2)} 万 / 容量 ${(c.capacity ?? 0).toFixed(1)} 万），暂不需要扩建。`;
+    ov.className = "hint";
+  }
+
+  // 扩建按钮：成本与可行性实时反映
+  const btn = $("g-expand");
+  const cx = FN.canExpand(c, CFG);
+  btn.textContent = cx.ok ? `扩建球场（${cx.cost} 万，+${cx.step} 万座）` : "扩建球场";
+  btn.disabled = !cx.ok;
+  $("g-expand-msg").textContent = cx.ok
+    ? `当前容量 ${(c.capacity ?? 0).toFixed(1)} 万 → ${(c.capacity ?? 0) + cx.step} 万座。成本随现有规模递增。`
+    : (cx.why || "");
+}
+
+function wageNow() { return G.wageBill(save, CFG); }
+function lineupMsg(text) {
   const el = $("g-lineup-msg");
   el.textContent = text;
   clearTimeout(el._t);

@@ -441,3 +441,13 @@ pre.code {
   .neginfo { min-width: 0; }
   #g-fa td:last-child, #g-cm td:last-child { min-width: 0; }
 }
+
+/* ---------- 财政面板 ---------- */
+#g-finance td:nth-child(2), #g-finance td:nth-child(3) { font-variant-numeric: tabular-nums; white-space: nowrap; }
+#g-finance td:last-child { color: var(--muted); font-size: .8rem; }
+#g-finance tr:first-child td { background: #f7f9ff; }
+#g-overflow { margin: 12px 0 4px; }
+#g-expand-msg { margin-top: 6px; }
+@media (max-width: 600px) {
+  #g-finance td:last-child { font-size: .72rem; }
+}

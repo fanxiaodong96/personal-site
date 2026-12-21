@@ -92,6 +92,7 @@
             <p class="kv"><span>周薪</span><strong id="g-wage">—</strong></p>
             <p class="kv"><span>战绩</span><strong id="g-record">—</strong></p>
             <p class="kv"><span>排名</span><strong id="g-rank">—</strong></p>
+            <p class="kv"><span>球迷</span><strong id="g-fans">—</strong></p>
           </div>
         </div>
         <p class="hint" id="g-save"></p>
@@ -134,6 +135,22 @@
           <p class="hint" id="g-next">—</p>
           <button class="button" type="button" id="g-play">打这场比赛</button>
           <div id="g-week-results" class="logbox"></div>
+        </section>
+
+        <section class="card" aria-labelledby="fin-title">
+          <h2 id="fin-title">本周财政</h2>
+          <p class="hint">
+            三源收入：<b>赞助</b>（每周，按球迷规模 × 级别曝光）、
+            <b>门票</b>（仅主场比赛，按实际上座）、<b>联赛给的钱</b>（转播分成按周保底 + 名次奖金季末发）。
+            客场没有票房但工资照付，所以分成必须按周发：实测把它攒到季末到账时，
+            「被迫卖人」从 0/10 涨到 6/10 —— 总额一样，时序决定它救不救得下球队。
+          </p>
+          <table class="gtable" id="g-finance"></table>
+          <p class="hint" id="g-overflow"></p>
+          <div class="acts">
+            <button class="button ghost" type="button" id="g-expand">扩建球场</button>
+          </div>
+          <p class="hint" id="g-expand-msg"></p>
         </section>
 
         <section class="card" id="g-seasonend" hidden>
