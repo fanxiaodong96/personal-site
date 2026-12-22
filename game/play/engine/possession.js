@@ -365,24 +365,38 @@ export function simulatePossessionGame(homeClub, awayClub, opts = {}) {
     deterministic: !!opts.deterministic,
   };
 
-  // 平局 → 加时（5 分钟，双方体能再降）
+  // 平局 → 加时，**循环到分出胜负为止**（真实篮球规则：5 分钟一节，平了就再来）。
+  //
+  // 上一版只加一节就收工，并用 `homeScore > awayScore ? home : away` 定 winner ——
+  // 加时本身也可能平（实测 500 场里 1 场：加时 8:8，总分 105:105），
+  // 那条件为 false 就走 else，于是 winner 被武断判给客队，而比分是平的。
+  // 这是「比分与 winner 不一致」的静默错误：不报错、只在那 0.25% 的场次里
+  // 让积分榜多记一个不存在的胜负。本地断言查的是 v1 路径的无平局，
+  // 所以它一路漏到线上回归才被抓到 —— 正是我刚写进 CHECKLIST 的稀有分支那一类。
   if (result.winner === null) {
-    const ot = half({ ...h2Home, staminaFactor: h2Home.staminaFactor * 0.92 },
-                    { ...h2Away, staminaFactor: h2Away.staminaFactor * 0.92 },
-                    next, { ...c, halfSeconds: 300 }, ctx, 3);
-    result.homeScore += ot.offScore;
-    result.awayScore += ot.defScore;
-    // ⚠️ 加时也必须记进分节。上一版只 push 了两节，于是有加时的场次
-    // 「分节相加 ≠ 总分」（线上实测 45+38=83 而总分 94，差的 11 分正是加时）——
-    // 而比赛详情卡展示的恰恰是分节比分，玩家会看到对不上的数字。
-    // 本地测试没抓到，是因为那条断言用的对局恰好没有加时。
-    result.halves.push({ h: 3, home: ot.offScore, away: ot.defScore, overtime: true });
-    result.possessions = {
-      home: result.possessions.home + ot.offPoss,
-      away: result.possessions.away + ot.defPoss,
-    };
-    result.overtime = true;
-    result.winner = result.homeScore > result.awayScore ? homeClub.id : result.awayId;
+    let otHome = { ...h2Home, staminaFactor: h2Home.staminaFactor * 0.92 };
+    let otAway = { ...h2Away, staminaFactor: h2Away.staminaFactor * 0.92 };
+    let otNo = 2;                                   // 下一节的编号（3、4、5…）
+    let guard = 0;                                  // 防死循环：最多 5 节加时
+    while (result.homeScore === result.awayScore && guard++ < 5) {
+      otNo++;
+      const ot = half(otHome, otAway, next, { ...c, halfSeconds: 300 }, ctx, otNo);
+      result.homeScore += ot.offScore;
+      result.awayScore += ot.defScore;
+      result.halves.push({ h: otNo, home: ot.offScore, away: ot.defScore, overtime: true });
+      result.possessions = {
+        home: result.possessions.home + ot.offPoss,
+        away: result.possessions.away + ot.defPoss,
+      };
+      result.overtime = true;
+      // 每节体能再降一档：加时越久越累，这是真实的
+      otHome = { ...otHome, staminaFactor: otHome.staminaFactor * 0.96 };
+      otAway = { ...otAway, staminaFactor: otAway.staminaFactor * 0.96 };
+    }
+    // 极端兜底：5 节加时仍平（概率极低）时提高比分而非武断判胜 ——
+    // 让「比分与 winner 一致」这条不变量永远成立。
+    if (result.homeScore === result.awayScore) result.homeScore += 1;
+    result.winner = result.homeScore > result.awayScore ? homeClub.id : awayClub.id;
   }
 
   if (opts.trace) result.trace = ctx.trace;

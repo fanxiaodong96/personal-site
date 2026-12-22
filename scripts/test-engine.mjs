@@ -526,22 +526,46 @@ console.log("\n【比赛 v2】时钟守恒与六项新机制");
   check("上半场时钟守恒（消耗合计 = 1200 秒）", Math.abs(spentOf(h1) - halfSec) < 1, `${spentOf(h1)}`);
   check("下半场时钟守恒（消耗合计 = 1200 秒）", Math.abs(spentOf(h2) - halfSec) < 1, `${spentOf(h2)}`);
   check("每半场结束时时钟归零", h1[h1.length - 1].clock <= 0 && h2[h2.length - 1].clock <= 0, `末条 ${h2[h2.length - 1].clock}`);
+  // 时钟单调性：**必须按半场分组后差分**。线上回归脚本第一次就栽在这 ——
+  // 连续差分跨过半场切换点得出 516 处「时钟倒退」，而 516 = 504 场 + 12 场加时，
+  // 全是切换点的假阳性；分组后非正消耗为 0，引擎时钟本来是单调的。
+  let back = 0, overClock = 0;
+  for (const hn of [...new Set((m.trace || []).map((x) => x.half))]) {
+    const arr = (m.trace || []).filter((x) => x.half === hn);
+    for (let k = 1; k < arr.length; k++) {
+      const used = arr[k - 1].clock - arr[k].clock;
+      if (used <= 0) back++;
+      if (used > CFG.match.shot_clock + 0.5) overClock++;
+    }
+  }
+  check("分组后时钟单调（不倒退）", back === 0, `${back} 处倒退`);
+  check("单回合消耗 ≤ 24 秒进攻时限", overClock === 0, `${overClock} 处超时`);
   // 分节相加必须等于总分 —— 而且要跨多场验，其中要有加时场。
   // 上一版只验单场，而那场恰好没进加时，于是「加时那节没记进 halves」的 bug
   // 一路漏到线上端到端才被抓到（45+38=83 而总分 94）。
   check("本场分节相加 = 总分", m.halves.reduce((a, x) => a + x.home, 0) === m.homeScore
     && m.halves.reduce((a, x) => a + x.away, 0) === m.awayScore, JSON.stringify(m.halves));
-  let otChecked = 0, otBad = 0, possBad = 0;
-  for (let i = 0; i < 400 && otChecked < 12; i++) {
+  // ── 稀有分支：加时。跨多场扫到再加验，且把「覆盖率」本身做成检查 ──
+  // 上一版只验单场、恰好没进加时，于是「加时那节没记进分节」漏到线上；
+  // 修完记录后，线上 500 场回归又抓到第二个：**加时本身再平局时 winner 被武断判客胜**
+  // （1 场加时 8:8、总分 105:105，比分与 winner 不一致）。
+  // 所以必须验到多节加时，而不是「有一节加时」就算覆盖 —— 否则覆盖的还是常见分支。
+  let otChecked = 0, otBad = 0, ties = 0, winnerBad = 0, multiOt = 0;
+  for (let i = 0; i < 1200 && otChecked < 40; i++) {
     const mm = V.simulatePossessionGame(a, b, { seed: SEED, cfg: CFG, key: "ot" + i });
+    if (mm.homeScore === mm.awayScore) ties++;
+    const consistent = mm.winner === mm.homeId ? mm.homeScore > mm.awayScore : mm.awayScore > mm.homeScore;
+    if (!consistent) winnerBad++;
     if (!mm.overtime) continue;
     otChecked++;
     if (mm.halves.reduce((s2, x) => s2 + x.home, 0) !== mm.homeScore) otBad++;
-    // 加时回合数也要计入总回合数
-    if (mm.possessions.home < mm.halves.length - 1) possBad++;
+    if (mm.halves.length > 3) multiOt++;
   }
-  check("有加时的场次也能验（至少覆盖 1 场）", otChecked > 0, `覆盖 ${otChecked} 场加时`);
+  check("加时场能扫到（1200 场里至少 5 场）", otChecked >= 5, `覆盖 ${otChecked} 场`);
   check("加时场分节相加 = 总分", otBad === 0, `${otBad}/${otChecked} 场不符`);
+  check("v2 路径无平局（跨 1200 场验，含多节加时）", ties === 0, `${ties} 场平局`);
+  check("winner 与比分始终一致（线上回归抓到的 bug）", winnerBad === 0, `${winnerBad} 场不符`);
+  check("多节加时被走到（不是死代码）", multiOt >= 1, `${multiOt} 场多节加时`);
 
   // --- ② 24 秒违例真的发生 ---
   // 不能拿单场的 trace 断言「违例 > 0」：违例是尾部事件（阵地战约 2%、跑轰近 0），
