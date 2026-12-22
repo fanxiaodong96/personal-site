@@ -663,5 +663,50 @@ console.log("\n【比赛 v2】时钟守恒与六项新机制");
     `${r1.homeScore}:${r1.awayScore} vs ${r2.homeScore}:${r2.awayScore}`);
 }
 
+/* ---------------- 12. 球迷地板单一真相源（缺陷 ① 的回归防线） ---------------- */
+console.log("\n【球迷地板】applyFansChange 与数值表");
+{
+  const F = await import("../game/play/engine/finance.js");
+  const floor = CFG.finance.fans_floor;
+
+  // ① 地板从数值表读，不是硬编码
+  check("fansFloorOf 读 cfg.finance.fans_floor", F.fansFloorOf(CFG) === floor, `${F.fansFloorOf(CFG)}`);
+  const cfg2 = JSON.parse(JSON.stringify(CFG)); cfg2.finance.fans_floor = 2.0;
+  check("换一张数值表，地板跟着走", F.fansFloorOf(cfg2) === 2.0 && F.fansFloorOf(CFG) === floor);
+
+  // ② 季末那路（曾经的缺陷点）：降级 -0.8 从贴近地板处起跳，必须停在地板
+  const c1 = { fans: floor + 0.1 };
+  const d1 = F.fansSeasonDelta(c1, CFG, { relegated: true });
+  F.applyFansChange(c1, CFG, d1);
+  check("降级掉粉停在 fans_floor（曾经在这里硬编码 0.4 绕开地板）", c1.fans === floor, `${c1.fans} vs 地板 ${floor}`);
+
+  // ③ 每周那路：地板上不再掉粉（fansWeeklyDelta 自带守卫）+ 落账钳制
+  const c2 = { fans: floor, slump: 8 };
+  check("已在地板上时输球不掉粉", F.fansWeeklyDelta(c2, CFG, { isWin: false }) === 0);
+  F.applyFansChange(c2, CFG, -0.5); // 即便有人绕过守卫直接塞负值
+  check("applyFansChange 兜底钳制，不会击穿地板", c2.fans === floor, `${c2.fans}`);
+
+  // ④ 涨粉不受地板影响（地板只挡下跌）
+  const c3 = { fans: floor };
+  F.applyFansChange(c3, CFG, 0.3);
+  check("地板之上正常涨粉", Math.abs(c3.fans - (floor + 0.3)) < 1e-9, `${c3.fans}`);
+
+  // ⑤ 坏档回退：fans 缺失时用 fans_initial，不是拍脑袋常数
+  const c4 = {};
+  F.applyFansChange(c4, CFG, 0);
+  check("fans 缺失回退到 fans_initial", c4.fans === CFG.finance.fans_initial, `${c4.fans}`);
+
+  // ⑥ 地板语义变更（v1.9）：地板 = 建队初始球迷，弱队丢不掉立命之本
+  check("地板抬到 3.0 = fans_initial（DECISION-scout.md 第六节①）",
+    floor === 3.0 && floor === CFG.finance.fans_initial, `${floor}`);
+
+  // ⑦ 源码扫描：game.js 里不允许再有球迷硬编码下限（双重定义的病根）
+  const gsrc = await readFile(new URL("../game/play/game.js", import.meta.url), "utf8");
+  const hardcode = /Math\.max\(\s*0\.4[^)]*fans/i.test(gsrc) || /fans[^\n]*\|\|\s*3\s*\)/.test(gsrc);
+  check("game.js 不再有球迷硬编码下限（两处都走 applyFansChange）", !hardcode);
+  check("game.js 两处落账都调用 applyFansChange", (gsrc.match(/applyFansChange\(/g) || []).length === 2,
+    `${(gsrc.match(/applyFansChange\(/g) || []).length} 处`);
+}
+
 console.log(`\n${fail === 0 ? "✅ 全部通过" : "⛔ 有失败"}：${pass} 通过 / ${fail} 失败`);
 process.exit(fail === 0 ? 0 : 1);

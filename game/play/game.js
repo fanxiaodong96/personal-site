@@ -13,7 +13,7 @@
 import { baseClub, clubId, leaguesAt, CLUBS_PER_LEAGUE, teamStrength, freeAgents, coachMarket, scoutRookie } from "./engine/world.js";
 import { startersOf, autoLineup, normalizeLineup, lineupFit, lineupReport, validateLineup, POSITIONS } from "./engine/lineup.js";
 import {
-  weeklyIncome, fansWeeklyDelta, seasonPrize, milestoneBonus, fansSeasonDelta,
+  weeklyIncome, fansWeeklyDelta, seasonPrize, milestoneBonus, fansSeasonDelta, applyFansChange,
   expandCost, canExpand, sponsorRevenue, ticketRevenue, attendanceOf, interestOf, tierMult, seasonForecast,
 } from "./engine/finance.js";
 import {
@@ -169,9 +169,9 @@ export function playWeek(save, cfg, opts = {}) {
     // slump 是连败计数，与 streak 对称：连胜喂给涨粉加成，连败喂给掉粉加重
     save.club.slump = isWin ? 0 : Math.min(8, (save.club.slump || 0) + 1);
     save.club.form = clamp((save.club.form || 0) + (isWin ? 1 : -1), -3, 3);
-    // 球迷动态（带饱和阻尼）
+    // 球迷动态（带饱和阻尼）；落账走统一入口，地板由数值表定义
     const dfans = fansWeeklyDelta(save.club, cfg, { isWin, isHome });
-    save.club.fans = +Math.max(0.4, (Number(save.club.fans) || 3) + dfans).toFixed(3);
+    applyFansChange(save.club, cfg, dfans);
   }
 
   save.season.week += 1;
@@ -688,7 +688,7 @@ export function finishSeason(save, cfg, opts = {}) {
   // 放在坐标更新之后 —— promoted/relegated 要靠新旧级别对比，
   // 但球迷本身只认标志位，不认具体级别。
   const dfans = fansSeasonDelta(save.club, cfg, { promoted, relegated, champion });
-  if (dfans) save.club.fans = +Math.max(0.4, (Number(save.club.fans) || 3) + dfans).toFixed(3);
+  if (dfans) applyFansChange(save.club, cfg, dfans); // 与每周同一条地板，不再硬编码 0.4
   // 势头在休赛期回归中性，否则一季连胜的余温会带到下季开局的空场判断
   save.club.form = 0;
   save.club.streak = 0;

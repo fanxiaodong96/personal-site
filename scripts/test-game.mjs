@@ -781,7 +781,13 @@ console.log("\n【财政·会话】三源入账、球迷增长、扩建与持久
     w1.income.total === w1.income.sponsor + w1.income.ticket + w1.income.broadcast && w1.income.ticket > 0 && w1.income.broadcast > 0,
     JSON.stringify(w1.income));
   check(`资金按「收入 − 工资」变动`, s.club.money === m0 + w1.income.total - w1.wage, `${m0} → ${s.club.money}（+${w1.income.total} −${w1.wage}）`);
-  check("赢球涨粉", w1.isWin ? s.club.fans > CFG.finance.fans_initial : s.club.fans < CFG.finance.fans_initial,
+  // 赢球涨粉 / 输球守在地板 —— 这条断言在 v1.9（缺陷 ① 修复）前后含义相反。
+  // 旧语义：地板 1.2 < fans_initial 3.0，输球可以从 3.0 掉下去（当时断言 fans < 初始）。
+  // 新语义：地板 = fans_initial（本地球市基本盘就是建队球迷数），开局输球掉无可掉，
+  // 必须恰好停在地板；涨粉仍只靠赢球。若哪天地板改回低于初始值，这条会红，
+  // 提醒重新对齐语义而不是当回归修（同修B 那条轮换断言的处理方式）。
+  check("赢球涨粉 / 输球守在地板", w1.isWin ? s.club.fans > CFG.finance.fans_initial
+    : s.club.fans === CFG.finance.fans_floor,
     `${CFG.finance.fans_initial} → ${s.club.fans}（${w1.isWin ? "胜" : "负"}）`);
   check("连胜计数生效", w1.isWin ? s.club.streak === 1 : s.club.streak === 0, `${s.club.streak}`);
 
@@ -997,6 +1003,45 @@ console.log("\n【策略】缩编套利与手动轮换的长期收益");
   // 但轮换多付 2 名替补的周薪，资金仍略差 —— 深度是要花钱的，这是设计意图
   check(`轮换以资金换战绩（${med(rot, (x) => x.money)} vs ${med(stat, (x) => x.money)} 万）`,
     med(rot, (x) => x.money) <= med(stat, (x) => x.money) + 30);
+}
+
+/* ---------------- 球迷地板的多季集成回归（缺陷 ①） ---------------- */
+console.log("\n【球迷地板】多季扫描：任何一周、任何一季末，球迷不得低于 fans_floor");
+{
+  // 稀有分支纪律：季末降级那一路是低频事件，单 seed 碰不到几次，必须跨 seed 扫。
+  // 稀有分支纪律：玩家开局在垫底的第 7 级，降级无处可降 —— 季末 fans_relegate 那一路
+  // 在常规扫描里永远碰不到。所以把队放到第 5 级，让它自然下沉 5→6→7，每跳一级
+  // 触发一次降级掉粉。旧代码下 3.0 − 0.8 = 2.2 会停在地板之下并被钳到 0.4 硬编码，
+  // 这条断言正是用来钉住这个区别的（硬编码 0.4 绕开地板 —— 缺陷 ① 的病根）。
+  const floor = CFG.finance.fans_floor;
+  const SEEDS = ["FLOORAAA0001", "FLOORBBB0002", "FLOORCCC0003", "FLOORDDD0004",
+                 "FLOOREEE0005", "FLOORFFF0006", "FLOORGGG0007", "FLOORHHH0008"];
+  let minFans = Infinity, relegations = 0, weeksScanned = 0, broke = "";
+  for (const sd of SEEDS) {
+    const s = begin({ username: "地板", email: "f@example.com", clubName: "地板队", countryId: "CN", region: "华东", seed: sd }, CFG).save;
+    s.club.tier = 5; s.club.league = 0; s.club.slot = 0;   // 放到第 5 级，让降级分支必然触发
+    s.alignment = { "5-0-0": "mine" };
+    for (let sea = 0; sea < 6 && !broke; sea++) {
+      startSeason(s, CFG);
+      while (s.season.week < 22) {
+        const five = [...s.club.players].sort((a, b) => b.skill - a.skill).slice(0, 5);
+        setPlan(s, CFG, five.reduce((a, p) => a + p.stamina, 0) / 5 < 62 ? "rest" : "training");
+        if (!playWeek(s, CFG).ok) { broke = `${sd} 第 ${sea + 1} 季周 ${s.season.week} playWeek 失败`; break; }
+        weeksScanned++;
+        if (s.club.fans < floor - 1e-9) broke = `${sd} 第 ${sea + 1} 季周 ${s.season.week} 球迷 ${s.club.fans} < 地板 ${floor}`;
+        minFans = Math.min(minFans, s.club.fans);
+      }
+      const tierBefore = s.club.tier;
+      const res = finishSeason(s, CFG);
+      if (!res.ok) { broke = `${sd} 第 ${sea + 1} 季结算失败：${res.why}`; break; }
+      if (s.club.tier > tierBefore) relegations++; // tier 数字变大 = 降级
+      if (s.club.fans < floor - 1e-9) broke = `${sd} 第 ${sea + 1} 季季末（降级路）球迷 ${s.club.fans} < 地板 ${floor}`;
+      minFans = Math.min(minFans, s.club.fans);
+    }
+  }
+  check(`8 seed × 6 季共 ${weeksScanned} 周 + ${relegations} 次降级，球迷从未击穿地板 ${floor}`, !broke, broke);
+  check(`扫描到的球迷最低值 ≥ 地板（实测最低 ${minFans.toFixed(3)}）`, minFans >= floor - 1e-9);
+  check(`确实扫到了降级分支（${relegations} 次 ≥ 8 —— 否则这条断言是空转）`, relegations >= 8, `${relegations}`);
 }
 
 console.log(`\n${fail === 0 ? "✅ 全部通过" : "⛔ 有失败"}：${pass} 通过 / ${fail} 失败`);

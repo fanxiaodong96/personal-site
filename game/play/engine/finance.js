@@ -183,6 +183,26 @@ export function fansSeasonDelta(club, cfg, { promoted, relegated, champion }) {
   return +d.toFixed(2);
 }
 
+/** 球迷地板（万人）。本地球市基本盘，掉粉到此为止；涨粉不受影响。 */
+export function fansFloorOf(cfg) {
+  return K(cfg).fans_floor ?? 1.2;
+}
+
+/**
+ * 球迷变动的唯一落账入口（万人）。
+ *
+ * 每周与季末两路都必须走这里 —— 此前季末那路在 game.js 里硬编码
+ * Math.max(0.4, …)，绕开了数值表的 fans_floor（双重定义，缺陷记录见
+ * docs/DECISION-scout.md 第六节①）。球迷数本身缺失（坏档）时退回
+ * fans_initial，而不是某个拍脑袋的常数。
+ */
+export function applyFansChange(club, cfg, delta) {
+  const k = K(cfg);
+  const cur = Number(club.fans) || (k.fans_initial ?? 3);
+  club.fans = +Math.max(fansFloorOf(cfg), cur + delta).toFixed(3);
+  return club.fans;
+}
+
 /* ---------------- 球场扩建 ---------------- */
 
 /**
