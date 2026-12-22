@@ -451,3 +451,10 @@ pre.code {
 @media (max-width: 600px) {
   #g-finance td:last-child { font-size: .72rem; }
 }
+
+/* ---------- 战术与比赛详情（v2） ---------- */
+#g-tactics .button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+#g-tactic-info td:last-child { color: var(--muted); font-size: .8rem; }
+.mdetail { margin-top: 14px; }
+.mdetail .gtable td:first-child { color: var(--muted); font-size: .82rem; white-space: nowrap; }
+.mdetail .gtable td:last-child { font-variant-numeric: tabular-nums; }

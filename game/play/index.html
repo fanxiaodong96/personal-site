@@ -133,8 +133,21 @@
         <section class="card">
           <h2>本周比赛</h2>
           <p class="hint" id="g-next">—</p>
-          <button class="button" type="button" id="g-play">打这场比赛</button>
+      <button class="button" type="button" id="g-play">打这场比赛</button>
+          <div id="g-match-detail" class="mdetail" hidden></div>
           <div id="g-week-results" class="logbox"></div>
+        </section>
+
+        <section class="card" aria-labelledby="tac-title">
+          <h2 id="tac-title">战术</h2>
+          <p class="hint">
+            战术改变<b>怎么打</b>，不占本周的决定位（训练/休整/球探另算一次）。
+            它通过进攻时钟起作用：跑轰一回合十来秒、20 分钟能多打不少回合，
+            代价是失误与体能消耗；阵地战出手少而精，但更容易被逼到 24 秒违例与压哨。
+          </p>
+          <div class="acts" id="g-tactics"></div>
+          <p class="hint" id="g-tactic-now">—</p>
+          <table class="gtable" id="g-tactic-info"></table>
         </section>
 
         <section class="card" aria-labelledby="fin-title">

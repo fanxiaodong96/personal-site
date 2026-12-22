@@ -13,6 +13,7 @@ import * as G from "./game.js";
 import * as L from "./engine/lineup.js";
 import * as K from "./engine/contract.js";
 import * as FN from "./engine/finance.js";
+import { TACTICS as TACTICS_REF } from "./engine/possession.js";
 import { COUNTRY_OPTIONS, regionsOf } from "./engine/names.js";
 import { MY_ID } from "./engine/account.js";
 
@@ -140,7 +141,7 @@ function enterGame() {
     if (!r.ok) { flash(r.why); return; }
     persist();
     render();
-    if (r.mine) prependResult(r.mine);
+    if (r.mine) { renderMatchDetail(r.mine); prependResult(r.mine); }
   });
 
   $("g-decline").addEventListener("click", () => {
@@ -298,6 +299,7 @@ function renderWeek() {
     nextBox.textContent = "本周没有我的比赛";
   }
 
+  renderTactics();
   renderFinance();
 
   // 球探报告
@@ -568,6 +570,52 @@ function renderFinance() {
 }
 
 function wageNow() { return G.wageBill(save, CFG); }
+/**
+ * 战术面板：四个按钮 + 一张说明表。
+ * 数值直接从数值表读（clockMean/threeRate/turnoverBase），
+ * 不在界面里复刻 —— 复刻就是双重定义，改了数值表界面不会跟。
+ */
+function renderTactics() {
+  const box = $("g-tactics");
+  box.replaceChildren();
+  for (const id of Object.keys(G.TACTIC_NAMES)) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "button ghost" + (save.club.tactic === id ? " on" : "");
+    b.textContent = G.TACTIC_NAMES[id];
+    b.addEventListener("click", () => {
+      const r = G.setTactic(save, CFG, id);
+      if (!r.ok) { lineupMsg(r.why); return; }
+      persist();
+      render();
+      lineupMsg(`战术已改为「${r.name}」：${r.note}`);
+    });
+    box.appendChild(b);
+  }
+  const cur = save.club.tactic || "balanced";
+  $("g-tactic-now").textContent = `现任：${G.TACTIC_NAMES[cur]} —— ${G.TACTIC_NOTES[cur]}（不占本周决定位，随时可改）`;
+
+  const t = $("g-tactic-info");
+  t.replaceChildren();
+  head(t, ["战术", "每回合耗时", "三分率", "失误基础", "防守系数", "说明"]);
+  for (const id of Object.keys(G.TACTIC_NAMES)) {
+    const d = TACTIC_DATA[id];
+    if (!d) continue;
+    const tr = t.insertRow();
+    if (id === cur) tr.className = "me";
+    cell(tr, G.TACTIC_NAMES[id]);
+    cell(tr, `${d.clockMean}±${d.clockSd} 秒`);
+    cell(tr, `${(d.threeRate * 100).toFixed(0)}%`);
+    cell(tr, `${(d.turnoverBase * 100).toFixed(0)}%`);
+    cell(tr, `×${d.defenseK.toFixed(2)}`);
+    cell(tr, G.TACTIC_NOTES[id]);
+  }
+}
+
+// 战术数值从引擎取（单一来源），避免在界面复刻
+const TACTIC_DATA = Object.fromEntries(
+  Object.keys(G.TACTIC_NAMES).map((id) => [id, TACTICS_REF[id] || {}])
+);
 function lineupMsg(text) {
   const el = $("g-lineup-msg");
   el.textContent = text;
@@ -650,6 +698,36 @@ function renderLog() {
     box.appendChild(p);
   }
   if (!box.children.length) line(box, "还没有记事", "hint");
+}
+
+/**
+ * 比赛详情卡：v2 才有的信息 —— 上下半场分节、回合数、主场气氛强度、
+ * 双方战术、是否加时。让玩家看得见「时钟在走」而不只是两个数字。
+ */
+function renderMatchDetail(m) {
+  if (!m) return;
+  const box = $("g-match-detail");
+  box.hidden = false;
+  box.replaceChildren();
+  const isMine = m.homeId === "mine" || m.awayId === "mine";
+  if (!isMine) return;
+
+  const h = m.halves || [];
+  const rows = [
+    ["分节比分", h.length ? h.map((x, i) => `${i === 0 ? "上半场" : "下半场"} ${x.home}:${x.away}`).join(" · ") + (m.overtime ? " · 加时" : "") : `${m.homeScore}:${m.awayScore}`],
+    ["总比分", `${m.homeScore} : ${m.awayScore}`],
+    ["回合数", m.possessions ? `我方 ${m.possessions.home} · 对方 ${m.possessions.away}（24 秒时限下由战术决定）` : "—"],
+    ["双方战术", m.homeTactic && m.awayTactic ? `${G.TACTIC_NAMES[m.homeTactic] || m.homeTactic} vs ${G.TACTIC_NAMES[m.awayTactic] || m.awayTactic}` : "—"],
+    ["主场气氛", m.atmosphere != null ? `+${(m.atmosphere * 100).toFixed(2)}% 命中率（球迷规模与上座率决定，可用 home_fan_k 归零）` : "—"],
+  ];
+  const tbl = document.createElement("table");
+  tbl.className = "gtable";
+  rows.forEach(([k, v]) => {
+    const tr = tbl.insertRow();
+    cell(tr, k);
+    cell(tr, v);
+  });
+  box.appendChild(tbl);
 }
 
 function prependResult(m) {

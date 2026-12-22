@@ -118,7 +118,8 @@ export function standings(results, clubIds) {
 export function playLeagueSeason(clubs, opts = {}) {
   const { seed = 0, key = "s", round = 0, detailed = false, cfg } = opts;
   // 只透传影响结果模式的字段，不让 seed/key 被覆盖
-  const pass = { deterministic: opts.deterministic, scores: opts.scores };
+  // engine 一起透传，否则 v1 退路在 126 个联赛里接不上
+  const pass = { deterministic: opts.deterministic, scores: opts.scores, engine: opts.engine };
   const ids = clubs.map((c) => c.id);
   const byId = new Map(clubs.map((c) => [c.id, c]));
   const schedule = doubleRoundRobin(ids);
@@ -222,7 +223,7 @@ export function playoffGroups(flat, opts = {}) {
       // 中立场：三队轮流当名义主队，谁也不占主场之利
       const fx = [[0, 1], [1, 2], [2, 0]];
       const results = fx.map(([i, j], idx) =>
-        resolveMatch(clubs[i], clubs[j], { seed, cfg, key: `po-${tier}-${g}`, round: idx, deterministic: opts.deterministic, scores: opts.scores })
+        resolveMatch(clubs[i], clubs[j], { seed, cfg, key: `po-${tier}-${g}`, round: idx, deterministic: opts.deterministic, scores: opts.scores, engine: opts.engine })
       );
       const table = standings(results, clubs.map((c) => c.id));
 
@@ -360,7 +361,7 @@ export function playFullPyramid(getClub, opts = {}) {
       const detailed = detailedKeys.has(key);
       const { table } = playLeagueSeason(clubs, {
         seed, cfg, round, detailed, key: `py${tier}-${lg}`,
-        deterministic: opts.deterministic, scores: opts.scores,
+        deterministic: opts.deterministic, scores: opts.scores, engine: opts.engine,
       });
       flat.push({ tier, league: lg, table });
     }
