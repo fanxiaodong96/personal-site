@@ -93,6 +93,16 @@ function clubName(seed, tier, league, slot) {
 /* ---------------- 球员 ---------------- */
 
 /**
+ * 关键球能力：技能为基础，年龄给一个 28–33 岁的峰。
+ * 确定性推导（同一球员永远同一个值），所以对手球队不需要持久化它。
+ */
+function clutchOf(next, skill, age) {
+  const peak = 1 - Math.abs(age - 30.5) / 12;          // 30.5 岁最高，两端递减
+  const base = skill * 0.55 + 22 * Math.max(0, peak);
+  return Math.max(20, Math.min(95, Math.round(base + int(next, -6, 6))));
+}
+
+/**
  * 7 人阵容的位置分配：先保证 5 个位置各有一人（否则阵容不合理），
  * 剩下 2 人随机补位（常见双后卫或双内线）。
  * 顺序固定，保证确定性。
@@ -144,6 +154,10 @@ function makePlayer(seed, cid, idx, tier, countryId) {
     age,
     skill,
     ...attributes(next, skill, pos),
+    // 关键球能力：最后 2 分钟、分差 ≤5 时接管命中率与失误（见 possession.js 的 clutch 分支）。
+    // 由年龄与技能推导 —— 老将的经验是真的加成，但不是万能：
+    // 28–33 岁最高，年轻人靠潜力、老将靠衰退前的积累。
+    clutch: clutchOf(next, skill, age),
     stamina: int(next, 68, 100),
     potential,
     // 薪水：能力的平方/60，让高薪球员真正成为负担
@@ -184,9 +198,15 @@ export function baseClub(seed, tier, league, slot, cfg) {
   for (let i = 0; i < 7; i++) players.push(makePlayer(seed, cid, i, tier, nm.countryId));
   const coach = makeCoach(seed, cid, tier, nm.countryId);
 
+  // 战术由种子推导（每队稳定一个，不持久化）：跑轰/阵地/压迫/平衡各有性格，
+  // 所以同一支对手球队每季都用同一套打法 —— 玩家可以针对性准备
+  const TACTICS_LIST = ["pace_and_shoot", "half_court", "press_defense", "balanced"];
+  const tactic = TACTICS_LIST[hash32(`${seed}|tactic|${cid}`) % TACTICS_LIST.length];
+
   return {
     id: cid,
     tier, league, slot,
+    tactic,
     name: nm.name,
     countryId: nm.countryId,
     countryName: nm.countryName,
@@ -273,6 +293,7 @@ export function freeAgents(seed, week, count = 6) {
       countryId: c.id,
       pos, age, skill,
       ...attributes(next, skill, pos),
+      clutch: clutchOf(next, skill, age),
       stamina: int(next, 70, 100),
       potential: Math.min(99, skill + Math.round(Math.max(0, 30 - age) * float(next, 0.2, 0.8))),
       salary: Math.max(1, Math.round((skill * skill) / 600)),
@@ -325,6 +346,7 @@ export function scoutRookie(seed, week, tier) {
     countryName: c.name,
     pos, age, skill,
     ...attributes(next, skill, pos),
+    clutch: clutchOf(next, skill, age),
     stamina: int(next, 80, 100),
     potential,
     salary: Math.max(1, Math.round((skill * skill) / 800)),

@@ -10,6 +10,7 @@
 
 import { derive, gauss } from "./rng.js";
 import { teamStrength } from "./world.js";
+import { simulatePossessionGame, possessionOutcome } from "./possession.js";
 
 const DEFAULTS = {
   home_boost: 3.5,
@@ -199,6 +200,13 @@ function quickOutcome(home, away, opts = {}) {
  * 覆盖钩子存在的理由：审计要验「已知比分下的账目」，
  * 而 outcomeOf 的比分由实力推导，某些边界（加时、极端分差）需要手工指定。
  */
+/**
+ * v2 分发：默认走回合制（有时钟、有战术、有关键球）。
+ *
+ * 保留 v1 的 simulateMatch 作为 `engine: "v1"` 的退路 —— 不是舍不得删，
+ * 而是校准对不上时需要一个可对照的基线（上一轮 form_noise 就是靠对照发现的）。
+ * 审计用的 deterministic 两条都支持，验算口径不变。
+ */
 export function resolveMatch(home, away, opts = {}) {
   const forced = opts.scores && opts.scores[`${home.id}|${away.id}`];
   if (forced) {
@@ -209,7 +217,8 @@ export function resolveMatch(home, away, opts = {}) {
       overtime: false, forced: true, deterministic: true,
     };
   }
-  return opts.deterministic ? outcomeOf(home, away, opts) : simulateMatch(home, away, opts);
+  if (opts.engine === "v1") return opts.deterministic ? outcomeOf(home, away, opts) : simulateMatch(home, away, opts);
+  return opts.deterministic ? possessionOutcome(home, away, opts) : simulatePossessionGame(home, away, opts);
 }
 
 export function resolveQuick(home, away, opts = {}) {

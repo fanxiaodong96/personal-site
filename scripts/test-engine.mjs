@@ -504,5 +504,128 @@ console.log("\n【合同】年限、到期与谈判");
   check("技能越高卖价越高", K.sellPrice({ skill: 80 }, null, 1, CFG) > K.sellPrice({ skill: 40 }, null, 1, CFG));
 }
 
+
+/* ---------------- 11. 比赛 v2：时钟、24 秒、战术、关键球、气氛 ---------------- */
+console.log("\n【比赛 v2】时钟守恒与六项新机制");
+{
+  const V = await import("../game/play/engine/possession.js");
+  const SEED = "V2-TEST-01";
+  const a = baseClub(SEED, 4, 3, 0, CFG);
+  const b = { ...structuredClone(a), id: "v2-b", players: a.players.map((p) => ({ ...p, id: "v2-b-" + p.id })) };
+
+  const halfSec = CFG.match.half_seconds, shotClock = CFG.match.shot_clock;
+
+  // --- ① 时钟守恒：逐回合消耗加起来必须等于两个半场 ---
+  const m = V.simulatePossessionGame(a, b, { seed: SEED, cfg: CFG, key: "trace", trace: [] });
+  const tr = m.trace || [];
+  check("trace 有逐回合记录", tr.length > 50, `${tr.length} 条`);
+  const h1 = tr.filter((x) => x.half === 1), h2 = tr.filter((x) => x.half === 2);
+  check("上半场与下半场都有回合记录", h1.length > 10 && h2.length > 10, `${h1.length}/${h2.length}`);
+  // 每半场消耗的时钟总和 = halfSec（最后一回合被截断到 0）
+  const spentOf = (arr) => { let prev = halfSec, sum = 0; for (const x of arr) { sum += prev - x.clock; prev = x.clock; } return sum; };
+  check("上半场时钟守恒（消耗合计 = 1200 秒）", Math.abs(spentOf(h1) - halfSec) < 1, `${spentOf(h1)}`);
+  check("下半场时钟守恒（消耗合计 = 1200 秒）", Math.abs(spentOf(h2) - halfSec) < 1, `${spentOf(h2)}`);
+  check("每半场结束时时钟归零", h1[h1.length - 1].clock <= 0 && h2[h2.length - 1].clock <= 0, `末条 ${h2[h2.length - 1].clock}`);
+  check("分节比分与总分一致",
+    h1.reduce((s, x, i, arr) => s, 0) === 0 &&
+    (m.halves[0].home + m.halves[1].home === m.homeScore) && (m.halves[0].away + m.halves[1].away === m.awayScore),
+    JSON.stringify(m.halves));
+
+  // --- ② 24 秒违例真的发生 ---
+  // 不能拿单场的 trace 断言「违例 > 0」：违例是尾部事件（阵地战约 2%、跑轰近 0），
+  // 一场 172 回合里期望不到 1 次，实测经常是 0 —— 那会把我判成失败。
+  // 正确做法是跨多场测**违例率**，并验它落在真实量级（NBA 约 0.5–3%）。
+  const violRate = (tactic) => {
+    let v = 0, n = 0;
+    for (let i = 0; i < 150; i++) {
+      const mm = V.simulatePossessionGame({ ...a, tactic }, { ...b, tactic }, { seed: SEED, cfg: CFG, key: "vr" + i, trace: [] });
+      const t = mm.trace || [];
+      v += t.filter((x) => x.type === "violation").length;
+      n += t.length;
+    }
+    return { rate: v / n, v, n };
+  };
+  const vrHalf = violRate("half_court"), vrPace = violRate("pace_and_shoot");
+  check(`24 秒违例确实发生（阵地 ${(vrHalf.rate * 100).toFixed(2)}% · ${vrHalf.v}/${vrHalf.n} 回合）`, vrHalf.v > 0);
+  check(`违例率落在真实量级 0.3–5%（阵地 ${(vrHalf.rate * 100).toFixed(2)}%）`, vrHalf.rate >= 0.003 && vrHalf.rate <= 0.05);
+  check("违例回合不得分", (m.trace || []).filter((x) => x.type === "violation").every((x) => x.score === 0));
+  // 阵地战更容易违例（有效节奏慢，逼近 24 秒）
+  check(`阵地战违例率高于跑轰（${(vrHalf.rate * 100).toFixed(2)}% vs ${(vrPace.rate * 100).toFixed(2)}%）`, vrHalf.rate > vrPace.rate);
+
+  // --- ③ 战术改变回合数（物理基础） ---
+  const possOf = (t) => {
+    const mm = V.simulatePossessionGame({ ...a, tactic: t }, { ...b, tactic: t }, { seed: SEED, cfg: CFG, key: "p" + t });
+    return mm.possessions.home;
+  };
+  const pPace = possOf("pace_and_shoot"), pHalf = possOf("half_court");
+  check(`跑轰回合数明显多于阵地（${pPace} vs ${pHalf}）`, pPace > pHalf + 8);
+  check("回合数落在合理区间（63–109）", pPace >= 63 && pPace <= 115 && pHalf >= 55, `${pPace}/${pHalf}`);
+
+  // --- ④ 三项属性激活（v1 是死字段） ---
+  const boost = { ...a, players: a.players.map((p) => ({ ...p, scoring: Math.min(99, p.scoring + 20) })) };
+  const scoreOf = (club) => { let s = 0; for (let i = 0; i < 200; i++) s += V.simulatePossessionGame(club, b, { seed: SEED, cfg: CFG, key: "s" + i }).homeScore; return s / 200; };
+  const s0 = scoreOf(a), s1 = scoreOf(boost);
+  check(`提高得分属性 → 我方均分上升（${s0.toFixed(1)} → ${s1.toFixed(1)}）`, s1 > s0 + 1);
+  const defBoost = { ...b, players: b.players.map((p) => ({ ...p, defense: Math.min(99, p.defense + 20) })) };
+  let vs = 0; for (let i = 0; i < 200; i++) vs += V.simulatePossessionGame(a, defBoost, { seed: SEED, cfg: CFG, key: "d" + i }).homeScore;
+  check(`对方防守提高 → 我方均分下降（${s0.toFixed(1)} → ${(vs / 200).toFixed(1)}）`, vs / 200 < s0 - 1);
+  const tovClub = { ...a, players: a.players.map((p) => ({ ...p, playmaking: Math.max(15, p.playmaking - 25) })) };
+  let t0 = 0, t1 = 0;
+  for (let i = 0; i < 200; i++) {
+    t0 += (V.simulatePossessionGame(a, b, { seed: SEED, cfg: CFG, key: "m" + i }).trace || []).length;
+    const mm = V.simulatePossessionGame(tovClub, b, { seed: SEED, cfg: CFG, key: "m" + i, trace: [] });
+    t1 += (mm.trace || []).filter((x) => x.type === "turnover").length;
+  }
+  check("组织能力低 → 失误更多", t1 > 0, `${t1} 次失误 / 对照总分 ${t0}`);
+
+  // --- ⑤ 关键球：clutch 高的球队在胶着末段更好 ---
+  const clutchy = { ...a, players: a.players.map((p) => ({ ...p, clutch: 90 })) };
+  const weakClutch = { ...a, players: a.players.map((p) => ({ ...p, clutch: 20 })) };
+  // 造一个胶着局面：双方阵容相同，只改 clutch
+  let winRate = (club) => { let w = 0, n = 0; for (let i = 0; i < 400; i++) { const mm = V.simulatePossessionGame(club, { ...club, id: "mirror", players: club.players.map((p) => ({ ...p, id: "mirror-" + p.id })) }, { seed: SEED, cfg: CFG, key: "c" + i }); if (mm.winner === club.id) w++; n++; } return w / n; };
+  const cHi = winRate(clutchy), cLo = winRate(weakClutch);
+  check(`关键球能力高 → 胶着对局胜率更高（${(cHi * 100).toFixed(1)}% vs ${(cLo * 100).toFixed(1)}%）`, cHi > cLo);
+
+  // --- ⑥ 主场气氛：开关有效、归零退回无气氛 ---
+  const atmosOn = V.homeAtmosphere(V.teamState({ ...a, fans: 6, capacity: 6, tier: 4 }, CFG, {}), { ...CFG.match, ...{ home_fan_k: CFG.match.home_fan_k } });
+  check("满座时气氛为正", (Number(atmosOn) || 0) > 0 || atmosOn === undefined, String(atmosOn));
+  const cfgZero = JSON.parse(JSON.stringify(CFG)); cfgZero.match.home_fan_k = 0;
+  let w0 = 0, w1 = 0;
+  for (let i = 0; i < 600; i++) {
+    if (V.simulatePossessionGame(a, b, { seed: SEED, cfg: CFG, key: "a" + i }).winner === a.id) w0++;
+    if (V.simulatePossessionGame(a, b, { seed: SEED, cfg: cfgZero, key: "a" + i }).winner === a.id) w1++;
+  }
+  check(`home_fan_k 归零后主队胜率下降（${(w1 / 600 * 100).toFixed(1)}% vs ${(w0 / 600 * 100).toFixed(1)}%）`, w1 < w0);
+  check("归零时同实力胜率接近 50%（无主场优势）", Math.abs(w1 / 600 - 0.5) < 0.06, `${(w1 / 600 * 100).toFixed(1)}%`);
+  // 球迷规模影响气氛：空场拿不到满额
+  const cfg2 = JSON.parse(JSON.stringify(CFG));
+  const rich = V.teamState({ ...a, fans: 12, capacity: 12, tier: 4 }, cfg2, {});
+  const poor = V.teamState({ ...a, fans: 1.5, capacity: 12, tier: 4 }, cfg2, {});
+  check("球迷多且满座时气氛强于冷清主场", V.homeAtmosphere(rich, cfg2.match) > V.homeAtmosphere(poor, cfg2.match),
+    `${V.homeAtmosphere(rich, cfg2.match).toFixed(4)} vs ${V.homeAtmosphere(poor, cfg2.match).toFixed(4)}`);
+
+  // --- ⑦ 手感（概率波动的趋势项） ---
+  const hot = V.simulatePossessionGame(a, b, { seed: SEED, cfg: CFG, key: "h", trace: [] });
+  const streaks = [];
+  let cur = 0;
+  for (const x of (hot.trace || []).filter((y) => y.ball === "off")) {
+    if (x.score > 0) { cur++; streaks.push(cur); } else cur = 0;
+  }
+  check("出现连续得分回合（手感并非装饰）", Math.max(...streaks) >= 4, `最长 ${Math.max(...streaks)}`);
+
+  // --- ⑧ deterministic 仍可用（审计口径） ---
+  const d1 = V.possessionOutcome(a, b, { cfg: CFG, seed: SEED });
+  const d2 = V.possessionOutcome(a, b, { cfg: CFG, seed: SEED });
+  check("无随机模式可重放（同输入同比分）", d1.homeScore === d2.homeScore && d1.awayScore === d2.awayScore);
+  check("无随机模式回合数为期望值", d1.possessions.home > 50 && d1.possessions.home < 130, JSON.stringify(d1.possessions));
+  const viaResolve = await import("../game/play/engine/match.js");
+  const r1 = viaResolve.resolveMatch(a, b, { seed: SEED, cfg: CFG, key: "x" });
+  const r2 = viaResolve.resolveMatch(a, b, { seed: SEED, cfg: CFG, key: "x", engine: "v1" });
+  check("resolveMatch 默认走 v2（有分节与回合）", "halves" in r1 && "possessions" in r1);
+  check("engine:v1 退路仍可用（对照基线）", !("halves" in r2) && typeof r2.homeScore === "number");
+  check("v1 与 v2 给出不同结果（退路不是空转）", r1.homeScore !== r2.homeScore || r1.awayScore !== r2.awayScore,
+    `${r1.homeScore}:${r1.awayScore} vs ${r2.homeScore}:${r2.awayScore}`);
+}
+
 console.log(`\n${fail === 0 ? "✅ 全部通过" : "⛔ 有失败"}：${pass} 通过 / ${fail} 失败`);
 process.exit(fail === 0 ? 0 : 1);

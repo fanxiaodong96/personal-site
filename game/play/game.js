@@ -124,7 +124,10 @@ export function playWeek(save, cfg, opts = {}) {
   if (save.season.phase !== "season") return { ok: false, why: "现在不是赛季中" };
   const fixtures = weekFixtures(save, cfg);
   if (!fixtures.length) return { ok: false, why: "本周没有比赛" };
-  const pass = { deterministic: !!opts.deterministic, scores: opts.scores };
+  // engine 必须一起透传：上一版只带 deterministic/scores，
+  // 于是 resolveMatch 的 v1 退路根本接不上 —— 拿它做对照实验会得到
+  // 「v1 与 v2 数字完全相同」的假结果（我差点据此判断 v2 没改变比赛）。
+  const pass = { deterministic: !!opts.deterministic, scores: opts.scores, engine: opts.engine };
 
   const clubById = new Map();
   for (const { tier, league, slot } of myLeagueCoords(save)) {
@@ -137,7 +140,7 @@ export function playWeek(save, cfg, opts = {}) {
     const home = clubById.get(fx.homeId);
     const away = clubById.get(fx.awayId);
     if (!home || !away) continue;
-    const m = resolveMatch(home, away, { seed: save.seed, cfg, key: `yr${save.season.year}`, round: save.season.week, ...pass });
+    const m = resolveMatch(home, away, { seed: save.seed, cfg, key: `yr${save.season.year}`, round: save.season.week, homeTactic: save.club.tactic, ...pass });
     out.push(m);
     if (fx.isMine) save.myResults.push(m);
     // 体能变动只作用于可变的那家（我的俱乐部与发生过转会的队）
@@ -218,7 +221,7 @@ export function myTable(save, cfg, opts = {}) {
   for (let w = 0; w < save.season.week; w++) {
     for (const fx of weekFixturesAt(save, cfg, w)) {
       if (fx.isMine) continue;
-      const m = matchFnById(save, cfg, fx, w, { deterministic: !!opts.deterministic, scores: opts.scores });
+      const m = matchFnById(save, cfg, fx, w, { deterministic: !!opts.deterministic, scores: opts.scores, engine: opts.engine });
       if (m) played.push(m);
     }
   }
@@ -239,7 +242,7 @@ function matchFnById(save, cfg, fx, w, pass = {}) {
   }
   const home = clubById.get(fx.homeId), away = clubById.get(fx.awayId);
   if (!home || !away) return null;
-  return resolveMatch(home, away, { seed: save.seed, cfg, key: `yr${save.season.year}`, round: w, ...pass });
+  return resolveMatch(home, away, { seed: save.seed, cfg, key: `yr${save.season.year}`, round: w, homeTactic: save.club.tactic, ...pass });
 }
 
 const PLAN_NAMES = { training: "加强训练", rest: "安排休整", scout: "派球探" };
@@ -376,6 +379,8 @@ function makeYouthPlayer(save, year, index, cfg) {
     age: 19,
     skill,
     scoring: skill, playmaking: skill, defense: skill,
+    // 青训的关键球低：没打过关键时刻，这是「签老将」的真实优势之一
+    clutch: Math.max(20, Math.round(skill * 0.5)),
     stamina: 90,
     potential: Math.min(99, skill + int(nx, span[0], span[1])),
     // 薪水按技能推导，不给象征价：上一版免费青训造成「签一年约→到期走人→免费青训顶位」的套利
@@ -432,6 +437,35 @@ export function autoSetLineup(save, cfg) {
   pushLog(save, `交回自动排阵，位置适配 ${(fit * 100).toFixed(0)}%。`);
   return { ok: true, fit, ids: save.club.lineup };
 }
+
+/* ---------------- 战术 ---------------- */
+
+const TACTIC_NAMES = { pace_and_shoot: "跑轰", half_court: "阵地攻坚", press_defense: "全场压迫", balanced: "攻守平衡" };
+const TACTIC_NOTES = {
+  pace_and_shoot: "回合多、三分多、失误也多，体能消耗大",
+  half_court: "出手少而精，被逼到压哨的风险更高",
+  press_defense: "制造对方失误，但自己体能掉得快、犯规多",
+  balanced: "没有明显短板，默认",
+};
+
+/**
+ * 选战术。它**不占安排位** —— 与训练/休整/球探那次决定不同。
+ *
+ * 理由是战术回答「怎么打」，而不是「这周做什么」；一周只能做一次决定的约束
+ * 针对后者。战术可以每场改，代价由比赛模型自己付（跑轰失误多、阵地回合少），
+ * 不需要再用「占用一周」去限制它。
+ *
+ * 对手的战术由种子推导（见 world.js 给俱乐部挂 tactic），稳定且不持久化 ——
+ * 所以同一支对手球队每季都用同一套打法，玩家可以针对性准备。
+ */
+export function setTactic(save, cfg, id) {
+  if (!TACTIC_NAMES[id]) return { ok: false, why: "未知的战术" };
+  save.club.tactic = id;
+  pushLog(save, `战术改为「${TACTIC_NAMES[id]}」：${TACTIC_NOTES[id]}。`);
+  return { ok: true, id, name: TACTIC_NAMES[id], note: TACTIC_NOTES[id] };
+}
+
+export { TACTIC_NAMES, TACTIC_NOTES };
 
 /**
  * 本周安排。一周只能做一次 —— 这是审计抓到的漏洞修复：
@@ -605,7 +639,7 @@ export function finishSeason(save, cfg, opts = {}) {
 
   const res = playFullPyramid(getClubFn, {
     seed: save.seed, cfg, round: save.season.year, detailedKeys: detailed,
-    deterministic: !!opts.deterministic, scores: opts.scores, overrideTables: override,
+    deterministic: !!opts.deterministic, scores: opts.scores, engine: opts.engine, overrideTables: override,
   });
   if (!res.check.ok) return { ok: false, why: "守恒校验失败：" + res.check.problems.join("; ") };
 

@@ -232,11 +232,21 @@ for (let w = 0; w < 22; w++) {
     const af = rec.after.stamina.split("/").map(Number);
     const lineupSet = new Set(save.club.lineup);
     let starterOk = true, benchOk = true;
+    // ⚠️ 期望必须按实现的**两步顺序**算，不能先合净值再钳制。
+    // 实现是 applyFatigue（首发扣 cost，钳到 min_stamina）→ recoverAll（全员 +nat，钳到 100）。
+    // 当路径穿过下限时两者不等：赛前 33、负场 cost 16、nat 12 →
+    //   实现：33−16=17 → 钳到 20 → +12 = 32
+    //   合算：33+12−16 = 29   ← 上一版审计用这个，把正确实现判成了失败
+    // 顺序之所以重要，是因为体能下限是「保护性地板」：恢复是从地板往上涨，
+    // 不是把负数抹平。合算公式等于允许恢复抵掉未发生的消耗。
+    const floor = pm.min_stamina ?? 20;
+    const twoStep = (start, isStarter) => {
+      const afterGame = isStarter ? Math.max(floor, start - cost) : start;
+      return Math.min(100, afterGame + nat);
+    };
     save.club.players.forEach((p, i) => {
       if (typeof b4[i] !== "number") return;
-      const expectNet = lineupSet.has(p.id) ? nat - cost : nat;
-      const capped = Math.max(pm.min_stamina ?? 20, Math.min(100, b4[i] + expectNet));
-      // 训练周的额外透支已经在上一步发生，所以这里只验「比赛周」的增量部分
+      const capped = twoStep(b4[i], lineupSet.has(p.id));
       if (Math.abs(af[i] - capped) > 1.01) {
         if (lineupSet.has(p.id)) starterOk = false; else benchOk = false;
       }
