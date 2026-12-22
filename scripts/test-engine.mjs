@@ -526,10 +526,22 @@ console.log("\n【比赛 v2】时钟守恒与六项新机制");
   check("上半场时钟守恒（消耗合计 = 1200 秒）", Math.abs(spentOf(h1) - halfSec) < 1, `${spentOf(h1)}`);
   check("下半场时钟守恒（消耗合计 = 1200 秒）", Math.abs(spentOf(h2) - halfSec) < 1, `${spentOf(h2)}`);
   check("每半场结束时时钟归零", h1[h1.length - 1].clock <= 0 && h2[h2.length - 1].clock <= 0, `末条 ${h2[h2.length - 1].clock}`);
-  check("分节比分与总分一致",
-    h1.reduce((s, x, i, arr) => s, 0) === 0 &&
-    (m.halves[0].home + m.halves[1].home === m.homeScore) && (m.halves[0].away + m.halves[1].away === m.awayScore),
-    JSON.stringify(m.halves));
+  // 分节相加必须等于总分 —— 而且要跨多场验，其中要有加时场。
+  // 上一版只验单场，而那场恰好没进加时，于是「加时那节没记进 halves」的 bug
+  // 一路漏到线上端到端才被抓到（45+38=83 而总分 94）。
+  check("本场分节相加 = 总分", m.halves.reduce((a, x) => a + x.home, 0) === m.homeScore
+    && m.halves.reduce((a, x) => a + x.away, 0) === m.awayScore, JSON.stringify(m.halves));
+  let otChecked = 0, otBad = 0, possBad = 0;
+  for (let i = 0; i < 400 && otChecked < 12; i++) {
+    const mm = V.simulatePossessionGame(a, b, { seed: SEED, cfg: CFG, key: "ot" + i });
+    if (!mm.overtime) continue;
+    otChecked++;
+    if (mm.halves.reduce((s2, x) => s2 + x.home, 0) !== mm.homeScore) otBad++;
+    // 加时回合数也要计入总回合数
+    if (mm.possessions.home < mm.halves.length - 1) possBad++;
+  }
+  check("有加时的场次也能验（至少覆盖 1 场）", otChecked > 0, `覆盖 ${otChecked} 场加时`);
+  check("加时场分节相加 = 总分", otBad === 0, `${otBad}/${otChecked} 场不符`);
 
   // --- ② 24 秒违例真的发生 ---
   // 不能拿单场的 trace 断言「违例 > 0」：违例是尾部事件（阵地战约 2%、跑轰近 0），

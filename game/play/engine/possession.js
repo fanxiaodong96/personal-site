@@ -372,6 +372,15 @@ export function simulatePossessionGame(homeClub, awayClub, opts = {}) {
                     next, { ...c, halfSeconds: 300 }, ctx, 3);
     result.homeScore += ot.offScore;
     result.awayScore += ot.defScore;
+    // ⚠️ 加时也必须记进分节。上一版只 push 了两节，于是有加时的场次
+    // 「分节相加 ≠ 总分」（线上实测 45+38=83 而总分 94，差的 11 分正是加时）——
+    // 而比赛详情卡展示的恰恰是分节比分，玩家会看到对不上的数字。
+    // 本地测试没抓到，是因为那条断言用的对局恰好没有加时。
+    result.halves.push({ h: 3, home: ot.offScore, away: ot.defScore, overtime: true });
+    result.possessions = {
+      home: result.possessions.home + ot.offPoss,
+      away: result.possessions.away + ot.defPoss,
+    };
     result.overtime = true;
     result.winner = result.homeScore > result.awayScore ? homeClub.id : result.awayId;
   }
