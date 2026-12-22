@@ -26,11 +26,13 @@
     <h1>发布与分享</h1>
     <p class="lead">照片、文字、视频。每条都有独立地址，发到别的平台会显示成卡片；朋友可以在评论区留言。</p>
 
+    <p><a class="button" href="compose/">✍️ 写一条（浏览器里发，带图和视频）</a></p>
+
     <div class="notice">
-      <strong>这一页是混合结构。</strong>
-      正文每条一个静态文件（分享爬虫不执行 JS，所以 og 标签必须写死在 HTML 里）；
-      评论是朋友产生的内容，存在后端 KV——两条线互不依赖：
-      评论服务挂了，帖子照样能看、能分享。原理见 <a href="../docs/ARCHITECTURE.md">架构文档</a>第三节。
+      <strong>这一页是双轨结构。</strong>
+      <strong>静态轨</strong>：正文每条一个仓库文件（分享爬虫不执行 JS，og 标签写死在 HTML 里），发布 = git 提交；
+      <strong>动态轨</strong>：用上面的编辑器发，正文与媒体存后端（KV + R2），页面由服务端渲染 —— 爬虫读的是服务端吐出的 HTML，照样成卡片。
+      评论是朋友产生的内容，两条轨都存在后端 KV —— 评论服务挂了，帖子照样能看、能分享。原理见 <a href="../docs/ARCHITECTURE.md">架构文档</a>第三节。
     </div>
 
     <p class="hint" id="count" aria-live="polite"></p>
@@ -38,6 +40,8 @@
 
     <section class="card howto" aria-labelledby="how-title">
       <h2 id="how-title">怎么发一条新的</h2>
+      <p><strong>路径一 · 浏览器直接发</strong>：点上面的「✍️ 写一条」，编辑文字、选图、选视频，拿站长令牌发布。帖子存在云上，不进 Git。后端还没部署时，文字草稿会留在本机浏览器里，连不上会明说、不假装成功。</p>
+      <p><strong>路径二 · 仓库提交（静态轨）</strong>：适合要长期沉淀、自己手写 og 的内容：</p>
       <ol class="steps">
         <li>在 <code>shares/posts.json</code> 的 <code>posts</code> 数组开头加一条（<code>slug / type / date / title / summary / href</code>）</li>
         <li>建 <code>shares/p/&lt;slug&gt;/index.html</code>，照现有帖子抄结构（含评论区那块），把 <code>og:</code> 标签换成这条自己的</li>
@@ -45,7 +49,7 @@
         <li><code>git add</code> → <code>commit</code> → <code>push</code>，等 Pages 重建</li>
       </ol>
       <p class="hint">
-        正文只有我本人能发：内容就是仓库里的文件，发布等于提交。
+        两条轨都只有我本人能发：静态轨的内容就是仓库文件，发布等于提交；动态轨靠 PUBLISH_SECRET 令牌（wrangler secret，不在仓库里）。
         评论对所有人开放但有门槛：每 IP 每天 30 条、基础过滤、人工删——公开评论区第一天就要有这些，不然会被当广告墙刷。
         将来若要别人也能发正文，就需要账号与审核，见架构文档第八节。
       </p>

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="在浏览器里编辑文字、配图、传视频，直接发布到 fanxiaodong.org。">
+  <link rel="stylesheet" href="../../style.css">
+  <title>写一条 · fanxiaodong.org</title>
+</head>
+<body>
+  <header class="wrap">
+    <nav aria-label="主导航">
+      <a class="brand" href="../../index.html">我的小站</a>
+      <ul>
+        <li><a href="../../index.html">首页</a></li>
+        <li><a href="../../game/">篮球经理</a></li>
+        <li><a href="../../english/">英语实践</a></li>
+        <li><a href="../" aria-current="page">发布</a></li>
+        <li><a href="../../logs.html">开发日志</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main class="wrap page">
+    <div class="eyebrow">发布 · 编辑器</div>
+    <h1>写一条</h1>
+    <p class="lead">文字、图片、视频。发布后这条帖子存在云上（不进 Git），有独立地址，分享到别的平台会显示成卡片。</p>
+
+    <div class="notice">
+      <strong>谁能发：</strong>发布需要站长的令牌 —— 这个页面谁都能打开，但没令牌发不出去。
+      <strong>后端没部署时：</strong>文字草稿自动留在本机浏览器里（下次打开能续），图片视频只在本次会话有效，刷新就丢。
+      界面不会假装发布成功，连不上就明说。
+    </div>
+
+    <form id="editor" novalidate>
+      <fieldset>
+        <legend>文字</legend>
+        <label for="f-title">标题 <em id="c-title" class="counter"></em></label>
+        <input id="f-title" maxlength="80" placeholder="一句话，80 字内" autocomplete="off">
+
+        <label for="f-summary">摘要 <em id="c-summary" class="counter"></em></label>
+        <input id="f-summary" maxlength="200" placeholder="分享卡片上显示的那两行。空着的话我从正文开头取。" autocomplete="off">
+
+        <label for="f-body">正文 <em id="c-body" class="counter"></em></label>
+        <textarea id="f-body" rows="12" placeholder="空一行分段。换行会保留。&#10;&#10;就像这样。"></textarea>
+      </fieldset>
+
+      <fieldset>
+        <legend>图片（最多 4 张，每张 ≤10MB · jpg / png / webp / gif）</legend>
+        <input id="f-images" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple>
+        <div id="img-grid" class="imggrid" aria-live="polite"></div>
+        <p class="hint">第一张会作为分享封面（og:image）。点缩略图右上角 × 移除。</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>视频（可选，≤100MB · mp4 / webm）</legend>
+        <input id="f-video" type="file" accept="video/mp4,video/webm">
+        <div id="vid-box" class="vidbox"></div>
+      </fieldset>
+
+      <p class="hint" id="size-meter"></p>
+
+      <fieldset>
+        <legend>发布身份</legend>
+        <label for="f-token">站长令牌 <em class="counter">（wrangler secret 里那串，本机记住）</em></label>
+        <input id="f-token" type="password" autocomplete="off" spellcheck="false">
+        <label class="chk"><input id="f-remember" type="checkbox" checked> 在这台设备上记住令牌</label>
+      </fieldset>
+
+      <div class="actions">
+        <button type="submit" id="btn-publish" class="primary">发布</button>
+        <button type="button" id="btn-draft">存草稿</button>
+        <button type="button" id="btn-wipe" class="ghost">清空重来</button>
+        <a href="../" class="ghostlink">返回列表</a>
+      </div>
+      <p class="hint" id="status" aria-live="polite"></p>
+      <div id="result" class="result" hidden></div>
+    </form>
+
+    <section class="card" aria-labelledby="og-title">
+      <h2 id="og-title">分享卡片预览</h2>
+      <p class="hint">别人把链接发到社交平台时，大致长这样（og 标签由服务端写死在 HTML 里，爬虫不执行 JS 也读得到）。</p>
+      <div id="og-preview" class="ogcard">
+        <div class="ogimg" id="og-img"></div>
+        <div class="ogtext">
+          <strong id="og-title-text">（标题）</strong>
+          <span id="og-url">api.fanxiaodong.org/p/…</span>
+          <p id="og-summary">（摘要）</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap">© 2026 <a class="who" href="https://github.com/fanxiaodong96" rel="me noopener" target="_blank">fanxiaodong96</a> · 用 HTML 和 CSS 手工制作</footer>
+
+  <script src="compose.js"></script>
+</body>
+</html>

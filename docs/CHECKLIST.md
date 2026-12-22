@@ -98,6 +98,7 @@ cd /Users/fanxiaodong/project/personal-site
 python3 scripts/check.py        # 全站链接/导航/清单同步/敏感词自检
 node scripts/test-engine.mjs    # 引擎测试（含 v2 时钟守恒、违例率、战术、关键球、气氛）
 node scripts/test-game.mjs      # 会话测试（财政、合同、排阵、策略对比、多种子平衡）
+node scripts/test-api.mjs       # 发布后端纯函数（校验/转义/媒体键/页面组装/限额三方一致）
 node scripts/audit-season.mjs   # 整季审计：62 个操作 × 734 项验算（改引擎后必跑）
 git diff                        # 看清改了什么
 git add <点名文件>              # 别用 . ，防止把无关文件带进公开仓库

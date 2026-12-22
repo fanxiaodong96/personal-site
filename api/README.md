@@ -221,3 +221,90 @@ Content-Type: application/json
 - **删除靠人工**：站长用 `wrangler kv` 直改；量小不做后台，上后台是过度建设
 - **防 XSS 两层**：后端剥尖括号；前端一律 `textContent` 渲染，永不 `innerHTML` 拼用户输入
 - 评论 `Cache-Control: no-store`：刚发的刷新就该在
+
+---
+
+## 7. 发布（动态帖 · 浏览器里发文字+图+视频）
+
+静态帖（`shares/p/<slug>/`）发布 = git 提交；动态帖走这一节的路由，正文存 KV、媒体存 R2，
+**页面由服务端渲染**——爬虫不执行 JS，但它们读服务端吐出的 HTML，og 标签齐全，照样成分享卡片。
+
+**不变量不变**：「正文只有我本人能发」。v1 没有账号体系，靠 `PUBLISH_SECRET` 令牌
+（`npx wrangler secret put PUBLISH_SECRET` 注入，**不写进 wrangler.toml**——那文件在公开仓库里）。
+compose 界面本身公开可访问，谁都能打开，没令牌发不出去。
+
+### 发帖
+
+```
+POST /posts
+Authorization: Bearer <PUBLISH_SECRET>
+Content-Type: multipart/form-data
+
+  post    = JSON 字符串 { title, summary?, body }
+  images  = 0–4 个文件（image/jpeg|png|webp|gif，每张 ≤10MB）
+  video   = 0–1 个文件（video/mp4|webm，≤100MB，可省略）
+```
+
+**响应 `201 Created`**
+
+```json
+{ "slug": "dzk3f9x-7aq2", "url": "https://api.fanxiaodong.org/p/dzk3f9x-7aq2", "images": 2, "video": true }
+```
+
+**错误**
+
+| 状态码 | `error.code` | 场景 |
+|---|---|---|
+| `401` | `unauthorized` | 缺令牌 / 令牌不对 / 后端没配 secret |
+| `400` | `bad_post` | post 字段不是 JSON / 标题或正文空 / 超长 |
+| `400` | `unsupported_type` | 图片视频格式在白名单外 |
+| `400` | `too_many` | 图片超过 4 张 |
+| `413` | `too_large` | 单图 >10MB / 视频 >100MB（Workers 免费版请求体硬上限） |
+| `415` | `bad_request` | 不是 multipart |
+| `429` | `rate_limited` | 每 IP 每天 3 次（`POST_DAILY_PER_IP`） |
+
+### 列表（feed 合并用）
+
+```
+GET /posts        →  { "posts": [ { slug, title, summary, date, video, images, href } ] }
+```
+
+- 新在前，上限 200 条（超出淘汰最早——与评论同一哲学：量小的站靠淘汰不靠后台）
+- `no-store`：刚发的刷新就该在列表里
+- 后端未部署时前端拉不到 → **静默降级**，静态列表照常渲染
+
+### 帖子页（服务端渲染）
+
+```
+GET /p/<slug>     →  text/html（og:title/description/url/image 全部写死在响应里）
+```
+
+- 帖子一经发布**不可变**（v1 没有编辑/删除接口）→ `Cache-Control: public, max-age=3600` 放心缓存
+- 评论区内置（同源，不需要 CORS），契约复用第 6 节
+- 删除靠人工：`wrangler kv key delete --namespace-id <id> "posts:<slug>"`（同评论的「人工删」口径）
+
+### 媒体
+
+```
+GET /media/<slug>/<file>
+  file ∈ img_0..img_4.{jpg|jpeg|png|webp|gif} | video.{mp4|webm}
+```
+
+- 键 = `posts/<slug>/<file>`，slug 唯一 + 文件名定死 → **不可变**，`max-age=31536000, immutable`
+- 支持 `Range` 透传（视频拖动进度条必需）；两段路径都过正则，`..` 没有生存空间
+- 先写媒体后写记录：媒体失败 = 抛异常，记录不存在，列表不会出现「点进去图是 404」的半条帖
+
+### 与 compose 界面的分工纪律
+
+- 客户端校验（`shares/compose/compose.js` 的 `LIMITS`）**镜像**服务端 vars——两边不一致以服务端为准，
+  但界面提前拦，不让用户拿 400 当提示。改服务端限额必须同步改 `LIMITS`
+- 草稿只存文字（localStorage 配额装不下视频；硬塞的结果是配额写爆连文字一起丢）
+- 后端连不上：明说 + 存文字草稿 + 声明媒体只活本次会话。**永不假装发布成功**
+
+### 部署清单（发布这一路新增的部分）
+
+1. `wrangler r2 bucket create fanxiaodong-post-media`
+2. `npx wrangler secret put PUBLISH_SECRET`（生成一串随机长字符自己存好）
+3. `wrangler.toml` 的 `[[r2_buckets]] POST_MEDIA` 与 `POST_*` vars 已就位
+4. Cloudflare DNS：`api.fanxiaodong.org` **橙云**（老规矩，灰云 Worker 收不到请求）
+5. `wrangler deploy`

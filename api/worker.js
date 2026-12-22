@@ -44,6 +44,21 @@ export default {
       if (url.pathname === "/comments" && request.method === "POST") {
         return await postComment(request, env, cors);
       }
+      // 发布（动态帖，契约见 README 第 7 节）：写要令牌，读全公开 ——
+      // 「正文只有我本人能发」这条不变量在浏览器路径上靠 PUBLISH_SECRET 维持，
+      // 不靠隐藏页面（compose 页本身是公开的，谁都能打开，但没令牌发不出去）。
+      if (url.pathname === "/posts" && request.method === "POST") {
+        return await createPost(request, env, cors);
+      }
+      if (url.pathname === "/posts" && request.method === "GET") {
+        return await listPosts(env, cors);
+      }
+      if (url.pathname.startsWith("/p/") && request.method === "GET") {
+        return await servePost(decodeURIComponent(url.pathname.slice(3)), env, cors);
+      }
+      if (url.pathname.startsWith("/media/") && request.method === "GET") {
+        return await serveMedia(url.pathname, request, env, cors);
+      }
       if (url.pathname === "/health") {
         return json({ ok: true, providers: { stt: env.STT_PROVIDER, review: env.LLM_MODEL } }, 200, cors);
       }
@@ -419,7 +434,301 @@ function corsHeaders(origin, env) {
     // 不用 *：将来加鉴权头时浏览器会拒绝 *。写死白名单。
     "Access-Control-Allow-Origin": allow,
     "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
+    // Authorization 是发布接口（POST /posts）加的：没有它预检就会拦掉带令牌的请求
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
     "Access-Control-Max-Age": "86400",
   };
+}
+
+/* ------------------------------------------------------------------ 发布（动态帖） */
+/**
+ * 浏览器发帖的后端。与静态帖的分工（docs/ARCHITECTURE.md 第三节）：
+ *   静态帖 = 仓库文件，og 写死，发布 = git push；
+ *   动态帖 = KV 记录 + R2 媒体，发布 = 这个接口，og 由服务端渲染 ——
+ *   爬虫不执行 JS，但它们读的是服务端吐出的 HTML，所以动态帖照样能分享成卡片。
+ *
+ * 不变量：「正文只有我本人能发」。靠 Bearer PUBLISH_SECRET（wrangler secret），
+ * 没有账号体系前的 v1 本地账号口径：令牌只有我持有。
+ */
+
+const SLUG_RE = /^[a-z0-9-]{1,80}$/;
+const MEDIA_FILE_RE = /^(img_[0-4]|video)\.(jpg|jpeg|png|webp|gif|mp4|webm)$/;
+export const POST_MIME_IMG = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif" };
+export const POST_MIME_VIDEO = { "video/mp4": "mp4", "video/webm": "webm" };
+
+export function slugOk(slug) {
+  return typeof slug === "string" && SLUG_RE.test(slug);
+}
+
+/** 动态帖标识：d<base36 时间戳>-<4 位随机>。不从标题取词 —— 中文标题转不出稳定 ASCII slug。 */
+export function newSlug(nowMs = Date.now(), rnd = () => Math.random()) {
+  const tail = Array.from({ length: 4 }, () => "abcdefghijklmnopqrstuvwxyz0123456789"[Math.floor(rnd() * 36)]).join("");
+  return `d${nowMs.toString(36)}-${tail}`;
+}
+
+/** 字段校验与清洗。返回 {ok, errors, clean}；clean 里是截断后的安全值。 */
+export function validatePostFields(raw, env = {}) {
+  const errors = [];
+  const maxBody = Number(env.POST_MAX_BODY || 20000);
+  const title = str(raw && raw.title, 80).trim();
+  const summary = str(raw && raw.summary, 200).trim();
+  const body = str(raw && raw.body, maxBody);
+  if (!title) errors.push("标题不能为空");
+  if (!body.trim()) errors.push("正文不能为空");
+  if (errors.length) return { ok: false, errors, clean: null };
+  return { ok: true, errors: [], clean: { title, summary: summary || body.slice(0, 120).replace(/\s+/g, " "), body } };
+}
+
+export function escHtml(s) {
+  return String(s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+/** 正文渲染：空行分段、段内换行 <br>，全部内容转义 —— 正文是我的可信内容，但仍不裸拼 HTML。 */
+export function renderBodyHtml(body) {
+  return String(body)
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => `<p>${escHtml(p).replace(/\n/g, "<br>")}</p>`)
+    .join("\n");
+}
+
+/** 媒体文件名合法性：/media/<slug>/<file> 两段都验，路径里没有 .. 的空间。 */
+export function mediaKeyOk(pathname) {
+  const m = /^\/media\/([^/]+)\/([^/]+)$/.exec(pathname || "");
+  if (!m) return null;
+  const slug = decodeURIComponent(m[1]), file = decodeURIComponent(m[2]);
+  if (!slugOk(slug) || !MEDIA_FILE_RE.test(file)) return null;
+  return { slug, file, key: `posts/${slug}/${file}` };
+}
+
+/** 服务端渲染帖子页。og 标签写死在返回的 HTML 里 —— 这就是爬虫要的「静态」。 */
+export function buildPostPage(rec, env = {}) {
+  const apiBase = `https://${env.POST_HOST || "api.fanxiaodong.org"}`;
+  const url = `${apiBase}/p/${rec.slug}`;
+  const cover = rec.images && rec.images[0] ? `${apiBase}/media/${rec.slug}/${rec.images[0]}` : "";
+  const ogImg = cover ? `<meta property="og:image" content="${escHtml(cover)}">\n  <meta name="twitter:card" content="summary_large_image">` : `<meta name="twitter:card" content="summary">`;
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="fanxiaodong.org">
+  <meta property="og:title" content="${escHtml(rec.title)}">
+  <meta property="og:description" content="${escHtml(rec.summary)}">
+  <meta property="og:url" content="${escHtml(url)}">
+  <meta property="article:published_time" content="${escHtml(rec.date)}">
+  ${ogImg}
+  <title>${escHtml(rec.title)} · fanxiaodong.org</title>
+  <style>
+    /* 独立域名页不引站内 CSS（跨源没必要）；样式自足、移动优先 */
+    body { font: 16px/1.75 -apple-system, "PingFang SC", sans-serif; margin: 0; color: #222; background: #fafbfd; }
+    main { max-width: 680px; margin: 0 auto; padding: 24px 16px 48px; }
+    h1 { font-size: 1.5rem; line-height: 1.4; margin: 0 0 4px; }
+    time, .crumb { color: #777; font-size: .85rem; }
+    .media { display: grid; gap: 10px; margin: 18px 0; }
+    .media img { max-width: 100%; border-radius: 10px; display: block; }
+    video { max-width: 100%; border-radius: 10px; display: block; }
+    #comments { margin-top: 32px; border-top: 1px solid #e3e8ef; padding-top: 18px; }
+    #comments li { list-style: none; margin: 8px 0; padding: 8px 10px; background: #fff; border-radius: 8px; }
+    #comments ul { padding: 0; margin: 0; }
+    #comments input, #comments textarea { width: 100%; box-sizing: border-box; margin: 4px 0; padding: 8px; border: 1px solid #d5dbe4; border-radius: 8px; font: inherit; }
+    #comments button { padding: 8px 16px; border: 0; border-radius: 8px; background: #2c5f8a; color: #fff; font: inherit; }
+    footer { margin-top: 36px; color: #777; font-size: .85rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="crumb"><a href="https://fanxiaodong.org/shares/">发布</a> · 在线帖</p>
+    <h1>${escHtml(rec.title)}</h1>
+    <time datetime="${escHtml(rec.date.slice(0, 10))}">${escHtml(rec.date.slice(0, 10))}</time>
+    ${renderBodyHtml(rec.body)}
+    ${rec.images && rec.images.length ? `<div class="media">${rec.images.map((f) => `<img src="${escHtml(apiBase + "/media/" + rec.slug + "/" + f)}" alt="">`).join("")}</div>` : ""}
+    ${rec.video ? `<div class="media"><video controls preload="metadata" src="${escHtml(apiBase + "/media/" + rec.slug + "/" + rec.video)}"></video></div>` : ""}
+    <section id="comments">
+      <h2>评论 · <span data-count>…</span></h2>
+      <ul data-list></ul>
+      <form>
+        <input name="name" maxlength="40" placeholder="署名（可空）">
+        <textarea name="text" maxlength="500" rows="2" placeholder="说点什么（500 字内，别带链接）"></textarea>
+        <button type="submit">发表</button>
+        <p data-status class="hint"></p>
+      </form>
+    </section>
+    <footer>来自 <a href="https://fanxiaodong.org">fanxiaodong.org</a> · 这条帖子存在云上，不在 Git 里</footer>
+    <script>
+      /* 评论区：与静态帖的 comments.js 同一套契约，同源所以不需要 CORS。
+         拉不到就明说，不装成「还没有评论」—— 后端缺席是常态（尚未部署）直到上线那天。 */
+      (function () {
+        var slug = ${JSON.stringify(rec.slug)};
+        var list = document.querySelector("[data-list]"), cnt = document.querySelector("[data-count]"),
+            st = document.querySelector("[data-status]"), form = document.querySelector("#comments form");
+        load();
+        function load() {
+          fetch("/comments?post=" + encodeURIComponent(slug), { cache: "no-store" })
+            .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+            .then(function (d) { render(d.comments || []); })
+            .catch(function () { cnt.textContent = "评论服务连不上"; st.textContent = "正文不受影响。"; });
+        }
+        function render(cs) {
+          list.innerHTML = "";
+          cnt.textContent = cs.length ? cs.length + " 条" : "还没有人评论";
+          cs.forEach(function (c) {
+            var li = document.createElement("li");
+            var b = document.createElement("strong"); b.textContent = c.name;
+            li.appendChild(b); li.appendChild(document.createTextNode(" · " + c.text));
+            list.appendChild(li);
+          });
+        }
+        form.addEventListener("submit", function (e) {
+          e.preventDefault();
+          var fd = new FormData(form);
+          fetch("/comments", { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ post: slug, name: fd.get("name"), text: fd.get("text") }) })
+            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+            .then(function (x) {
+              if (!x.ok) { st.textContent = (x.d.error && x.d.error.message) || "发送失败"; return; }
+              st.textContent = "发出了"; form.reset(); load();
+            })
+            .catch(function () { st.textContent = "评论服务连不上"; });
+        });
+      })();
+    </script>
+  </main>
+</body>
+</html>`;
+}
+
+async function createPost(request, env, ctx, cors) {
+  // 鉴权在一切之前：不鉴权等于把「谁能发帖」交给全网
+  const auth = request.headers.get("Authorization") || "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  if (!env.PUBLISH_SECRET || token !== env.PUBLISH_SECRET) {
+    return json({ error: { code: "unauthorized", message: "发布需要令牌（站长本地持有）。界面可以随便打开，发不出去。", retryable: false } }, 401, cors);
+  }
+
+  const ct = request.headers.get("Content-Type") || "";
+  if (!ct.includes("multipart/form-data")) {
+    return json({ error: { code: "bad_request", message: "请用 multipart/form-data 提交", retryable: false } }, 415, cors);
+  }
+
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  const quotaKey = `pq:${ip}:${today()}`;
+  const used = Number((await env.JOBS_KV.get(quotaKey)) || 0);
+  if (used >= Number(env.POST_DAILY_PER_IP || 3)) {
+    return json({ error: { code: "rate_limited", message: "今天发布次数用完了（个人站没必要更多）", retryable: true } }, 429, cors);
+  }
+
+  const form = await request.formData();
+  let rawMeta;
+  try { rawMeta = JSON.parse(str(form.get("post"), 64 * 1024)); }
+  catch (e) { return json({ error: { code: "bad_post", message: "post 字段必须是 JSON", retryable: false } }, 400, cors); }
+
+  const v = validatePostFields(rawMeta, env);
+  if (!v.ok) return json({ error: { code: "bad_post", message: v.errors.join("；"), retryable: false } }, 400, cors);
+
+  const maxImgBytes = Number(env.POST_MAX_IMAGE_MB || 10) * 1048576;
+  const maxVidBytes = Number(env.POST_MAX_VIDEO_MB || 100) * 1048576;
+  const maxImages = Number(env.POST_MAX_IMAGES || 4);
+
+  const imgs = form.getAll("images").filter((x) => x instanceof File);
+  if (imgs.length > maxImages) {
+    return json({ error: { code: "too_many", message: `图片最多 ${maxImages} 张`, retryable: false } }, 400, cors);
+  }
+  const video = form.get("video");
+  if (video !== null && !(video instanceof File)) {
+    return json({ error: { code: "bad_post", message: "video 字段必须是文件", retryable: false } }, 400, cors);
+  }
+
+  const images = [];
+  for (let i = 0; i < imgs.length; i++) {
+    const f = imgs[i];
+    const e2 = POST_MIME_IMG[f.type];
+    if (!e2) return json({ error: { code: "unsupported_type", message: `图片不支持 ${f.type || "这种格式"}`, retryable: false } }, 400, cors);
+    if (f.size > maxImgBytes) return json({ error: { code: "too_large", message: `第 ${i + 1} 张图超过 ${env.POST_MAX_IMAGE_MB || 10}MB`, retryable: false } }, 413, cors);
+    images.push(`img_${i}.${e2}`);
+  }
+  let videoFile = null;
+  if (video && video.size > 0) {
+    const e2 = POST_MIME_VIDEO[video.type];
+    if (!e2) return json({ error: { code: "unsupported_type", message: `视频不支持 ${video.type || "这种格式"}`, retryable: false } }, 400, cors);
+    if (video.size > maxVidBytes) return json({ error: { code: "too_large", message: `视频超过 ${env.POST_MAX_VIDEO_MB || 100}MB`, retryable: false } }, 413, cors);
+    videoFile = `video.${e2}`;
+  }
+
+  const slug = newSlug();
+  // 先写媒体再写记录：媒体失败 = 抛异常，记录不存在，列表不会出现半条帖。
+  // 反过来（先记录后媒体）会留下「点进去图是 404」的残帖 —— 顺序即事务边界。
+  for (let i = 0; i < imgs.length; i++) {
+    await env.POST_MEDIA.put(`posts/${slug}/${images[i]}`, imgs[i].stream(), { httpMetadata: { contentType: imgs[i].type } });
+  }
+  if (videoFile) {
+    await env.POST_MEDIA.put(`posts/${slug}/${videoFile}`, video.stream(), { httpMetadata: { contentType: video.type } });
+  }
+
+  const rec = {
+    slug, ...v.clean,
+    images, video: videoFile,
+    date: new Date().toISOString(),
+  };
+  await env.JOBS_KV.put(`posts:${slug}`, JSON.stringify(rec));
+
+  // 索引：列表页与 feed.js 合并用。上限 200 条，超出淘汰最早 —— 与评论上限同一哲学：
+  // 量小的个人站，靠淘汰而不是靠后台管理。
+  const idxRaw = await env.JOBS_KV.get("posts:__index__");
+  let idx = [];
+  try { idx = JSON.parse(idxRaw) || []; } catch (e) { idx = []; }
+  idx.unshift({ slug, title: rec.title, summary: rec.summary, date: rec.date.slice(0, 10), hasMedia: images.length > 0 || !!videoFile, video: !!videoFile, images: images.length });
+  if (idx.length > 200) idx.length = 200;
+  await env.JOBS_KV.put("posts:__index__", JSON.stringify(idx));
+
+  await env.JOBS_KV.put(quotaKey, String(used + 1), { expirationTtl: 86400 * 2 });
+
+  const host = env.POST_HOST || "api.fanxiaodong.org";
+  return json({ slug, url: `https://${host}/p/${slug}`, images: rec.images.length, video: !!videoFile }, 201, cors);
+}
+
+async function listPosts(env, cors) {
+  const raw = await env.JOBS_KV.get("posts:__index__");
+  let idx = [];
+  try { idx = JSON.parse(raw) || []; } catch (e) { idx = []; }
+  const host = env.POST_HOST || "api.fanxiaodong.org";
+  return json({ posts: idx.map((x) => ({ ...x, href: `https://${host}/p/${x.slug}` })) }, 200, { ...cors, ...NO_STORE });
+}
+
+async function servePost(slug, env, cors) {
+  if (!slugOk(slug)) {
+    return new Response("帖子标识不合法", { status: 400, headers: { "Content-Type": "text/plain; charset=utf-8", ...cors } });
+  }
+  const raw = await env.JOBS_KV.get(`posts:${slug}`);
+  if (!raw) {
+    return new Response("<!doctype html><meta charset=utf-8><title>没有了这条</title><p style='font:16px sans-serif;padding:24px'>这条帖子不存在，或已被删除。<a href=https://fanxiaodong.org/shares/>回发布页</a>", { status: 404, headers: { "Content-Type": "text/html; charset=utf-8", ...cors } });
+  }
+  const rec = JSON.parse(raw);
+  // 帖子一经发布不可变（v1 没有编辑/删除接口）→ 可以放心缓存一小时；
+  // 评论是客户端另拉的，不吃这个缓存。
+  return new Response(buildPostPage(rec, env), {
+    status: 200,
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=3600", ...cors },
+  });
+}
+
+async function serveMedia(pathname, request, env, cors) {
+  const k = mediaKeyOk(pathname);
+  if (!k) return json({ error: { code: "not_found", message: "没有这个文件", retryable: false } }, 404, cors);
+  const obj = await env.POST_MEDIA.get(k.key, { range: request.headers.get("Range") || undefined });
+  if (!obj) return json({ error: { code: "not_found", message: "文件不存在", retryable: false } }, 404, cors);
+  const headers = {
+    "Content-Type": obj.httpMetadata?.contentType || "application/octet-stream",
+    // 不可变键（slug 唯一 + 文件名定死）→ 一年强缓存；视频拖动靠 Range，下面透传
+    "Cache-Control": "public, max-age=31536000, immutable",
+    "Accept-Ranges": "bytes",
+    ...cors,
+  };
+  if (obj.range) headers["Content-Range"] = obj.range;
+  if (obj.length !== undefined) headers["Content-Length"] = String(obj.length);
+  return new Response(obj.body, { status: obj.range ? 206 : 200, headers });
 }

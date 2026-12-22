@@ -10,6 +10,7 @@
  */
 
 const MANIFEST = "posts.json";
+const API = "https://api.fanxiaodong.org";   // 动态帖清单（后端未部署时拉不到，静默降级）
 
 // 缓存策略：静态站改动后常常因为浏览器死缓存而看不到新版。
 // no-store 只对这份清单生效，代价是每次多一个几百字节的请求，换来的是「push 完刷新就见到新帖」。
@@ -23,6 +24,43 @@ fetch(MANIFEST, { cache: "no-store" })
       "这不代表线上坏了。用本地服务器预览，或直接看已发布的地址。</p>";
     console.error(e);
   });
+
+/**
+ * 动态帖合并：后端部署后 GET /posts 返回云上存的帖子，插到列表最前。
+ * 拉不到（后端未部署 / 断网 / 橙云没开）就静默跳过 —— 静态帖的展示不依赖它。
+ * 这和评论区是同一条架构原则：后端缺席只影响动态那一路，正文永远可读。
+ */
+fetch(`${API}/posts`, { cache: "no-store" })
+  .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+  .then((d) => {
+    const dyn = Array.isArray(d.posts) ? d.posts : [];
+    if (!dyn.length) return;
+    const box = document.getElementById("feed");
+    const hint = document.getElementById("count");
+    hint.textContent = (hint.textContent ? hint.textContent + " · " : "") + `另有 ${dyn.length} 条在线帖`;
+    dyn.forEach((post) => {
+      const li = document.createElement("li");
+      li.className = "post";
+      const a = document.createElement("a");
+      a.className = "postlink";
+      a.href = post.href;
+      const time = document.createElement("time");
+      time.dateTime = post.date;
+      time.textContent = post.date;
+      const h2 = document.createElement("h2");
+      h2.textContent = post.title || "（无标题）";
+      const sum = document.createElement("p");
+      sum.textContent = post.summary || "";
+      a.append(time, h2, sum);
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      tag.textContent = post.video ? "在线 · 视频" : post.images ? `在线 · ${post.images} 图` : "在线 · 文字";
+      li.append(a, tag);
+      li.append(shareRow(post));
+      box.insertBefore(li, box.firstChild);
+    });
+  })
+  .catch(() => { /* 后端未部署：静默，静态列表照常 */ });
 
 function render(data) {
   const list = Array.isArray(data.posts) ? data.posts : [];

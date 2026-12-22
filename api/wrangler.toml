@@ -21,10 +21,25 @@ DAILY_TOTAL = "500"
 ALLOWED_MIME = "audio/webm,audio/mpeg,audio/mp4,audio/wav,audio/aac"
 EXTRA_ORIGINS = ""             # 本地联调用的额外来源，逗号分隔
 
+# 发布（动态帖，README 第 7 节）。令牌不入本文件 —— 它会被公开仓库收录。
+# 部署前执行一次：npx wrangler secret put PUBLISH_SECRET
+POST_MAX_IMAGES = "4"
+POST_MAX_IMAGE_MB = "10"
+POST_MAX_VIDEO_MB = "100"      # Workers 免费版请求体上限 100MB，这里贴着上限
+POST_MAX_BODY = "20000"
+POST_DAILY_PER_IP = "3"        # 个人站发布频率，3 次/天足够任性，防的是误操作循环
+# POST_HOST = "api.fanxiaodong.org"   # 本地联调想改渲染域名时取消注释（默认即此值）
+
 # 音频放 R2，不进 Git 仓库。桶在 dashboard 或 `wrangler r2 bucket create` 建。
 [[r2_buckets]]
 binding = "AUDIO_BUCKET"
 bucket_name = "english-practice-audio"
+
+# 发帖的图与视频另开一个桶：生命周期、容量核算、将来的清理策略都和音频不同，
+# 混在一个桶里迟早要给两类内容写同一套规则。
+[[r2_buckets]]
+binding = "POST_MEDIA"
+bucket_name = "fanxiaodong-post-media"
 
 # 作业状态放 KV。
 [[kv_namespaces]]
