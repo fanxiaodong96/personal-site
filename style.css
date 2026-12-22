@@ -352,6 +352,8 @@ pre.code {
 }
 .bar em { position: relative; font: inherit; font-variant-numeric: tabular-nums; padding-left: 2px; }
 .bar.low i { background: #f0d3c4; }
+/* 伤员冻结的体能不是决策依据：灰显占位（docs/DESIGN-injury.md 第五节） */
+.dim { color: var(--muted); opacity: 0.55; }
 
 .h4 { margin: 20px 0 4px; font-size: 1rem; color: var(--muted); font-weight: 650; }
 #g-week-results, #g-log, #g-others, #g-season-summary { display: grid; gap: 6px; }

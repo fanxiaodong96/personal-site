@@ -13,6 +13,7 @@ import * as G from "./game.js";
 import * as L from "./engine/lineup.js";
 import * as K from "./engine/contract.js";
 import * as FN from "./engine/finance.js";
+import { isInjured, injuryWeeksLeft } from "./engine/injury.js";
 import { TACTICS as TACTICS_REF } from "./engine/possession.js";
 import { COUNTRY_OPTIONS, regionsOf } from "./engine/names.js";
 import { MY_ID } from "./engine/account.js";
@@ -339,7 +340,15 @@ function renderSquad() {
   rep.forEach((r, i) => {
     const tr = t.insertRow();
     cell(tr, r.slot);
-    cell(tr, r.name);
+    const p0 = byId.get(r.playerId);
+    const nameCell = cell(tr, r.name);
+    if (isInjured(p0)) {
+      // 能出现在首发行的伤员只有一种来路：健康不足 5 人被顶上（防死局规则 2.3）
+      const tag = document.createElement("span");
+      tag.className = "fit far";
+      tag.textContent = ` 🩹带伤出战 剩${injuryWeeksLeft(p0)}周`;
+      nameCell.appendChild(tag);
+    }
     cell(tr, r.from || "—");
     const p = byId.get(r.playerId);
     cell(tr, p ? String(p.skill) : "—");
@@ -402,11 +411,22 @@ function renderSquad() {
   }
   for (const p of bench) {
     const tr = bt.insertRow();
-    cell(tr, p.name);
+    const nameC = cell(tr, p.name);
+    if (isInjured(p)) {
+      const tag = document.createElement("span");
+      tag.className = "fit near";
+      tag.textContent = ` 🩹缺 ${injuryWeeksLeft(p)} 周`;
+      nameC.appendChild(tag);
+    }
     cell(tr, p.pos);
     cell(tr, String(p.age));
     cell(tr, String(p.skill));
-    cell(tr, bar(p.stamina));
+    if (isInjured(p)) {
+      const tdS = cell(tr, "—");   // 冻结的体能不是决策依据（复出时重置为 return_stamina）
+      tdS.className = "dim";
+    } else {
+      cell(tr, bar(p.stamina));
+    }
     cell(tr, String(p.potential ?? "—"));
     cell(tr, `${p.contract?.wage ?? p.salary} 万`);
     const left = p.contract ? K.seasonsLeft(p.contract, save.season.year) : null;
@@ -533,6 +553,8 @@ function renderFinance() {
   t.replaceChildren();
   head(t, ["来源", "本周", "一季预估", "说明"]);
   const bw = FN.broadcastWeekly(c, CFG);
+  const hurt = c.players.filter(isInjured);
+  const hurtWage = hurt.reduce((s, p) => s + (p.contract?.wage ?? p.salary ?? 0), 0);
   const rows = [
     ["赞助", FN.sponsorRevenue(c, CFG), fc.sponsor, `${c.fans.toFixed(2)} 万球迷 × ${CFG.finance.sponsor_rate} × 级别 ×${FN.tierMult(c.tier, CFG).toFixed(1)}`],
     ["门票", FN.ticketRevenue(c, CFG, { isHome: true }), fc.ticket, `上座 ${att.toFixed(2)} 万 × ${CFG.finance.ticket_price_base} × 级别（仅主场 11 场）`],
@@ -540,6 +562,10 @@ function renderFinance() {
     ["名次奖金", "—", FN.seasonPrize(6, c.tier, CFG), `季末按名次发；第 1 名另有升级奖 ${CFG.finance.promotion_bonus} 万，附加赛晋级 ${CFG.finance.playoff_bonus} 万`],
     ["工资", -wageNow(), -wageNow() * 22, `${c.players.length} 名球员 + 教练的合同周薪`],
   ];
+  // 养伤小计：深度的价格标签（规格第五节 —— 让玩家看见「养着不用的人」在花多少）
+  if (hurt.length) {
+    rows.splice(5, 0, ["其中养伤", -hurtWage, -hurtWage * 22, `${hurt.length} 名伤员全薪照付（${hurt.map((p) => p.name).join("、")}）—— 这就是保险的费用`]);
+  }
   rows.forEach(([name, week, season, note]) => {
     const tr = t.insertRow();
     cell(tr, name);

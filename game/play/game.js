@@ -22,6 +22,7 @@ import {
 } from "./engine/contract.js";
 import { playLeagueSeason, playFullPyramid, doubleRoundRobin, standings, WIN_POINTS, LOSS_POINTS } from "./engine/season.js";
 import { resolveMatch } from "./engine/match.js";
+import { isInjured, injuryWeeksLeft, rollInjuries, forcedPlayWorsen, tickInjuries } from "./engine/injury.js";
 import { MY_ID, MY_COORD, START_TIER, clubAt, coordOf, getClub, myLeagueCoords, createGame } from "./engine/account.js";
 import { derive, int, float } from "./engine/rng.js";
 import { COUNTRY_BY_ID } from "./engine/names.js";
@@ -149,10 +150,26 @@ export function playWeek(save, cfg, opts = {}) {
     }
   }
 
+  // 伤病结算（docs/DESIGN-injury.md）：只玩家联赛，只对本场打过的人掷。
+  // 采样点必须在 applyFatigue 之后、recoverAll 之前 —— 赛后瞬时值是唯一诚实的风险窗口
+  // （在恢复之后采样会得出「首发常年 84–100、阈值打不着人」的错结论，规格 1.2 的 ⚠️）。
+  const injCtx = { seed: save.seed, year: save.season.year, week: save.season.week };
+  const playedIds = new Set(startersOf(save.club).ids);
+  const worsened = forcedPlayWorsen(save.club, cfg, { ...injCtx, starterIds: playedIds });
+  const newlyInjured = rollInjuries(save.club, cfg, { ...injCtx, starterIds: playedIds });
+
   // 每周自然恢复：放在比赛之后，让「常规周」收支平衡
   for (const c of clubById.values()) {
     if (c.id === MY_ID || save.overlay?.[c.id]) recoverAll(c, cfg);
   }
+
+  // 周尾 tick：倒数与复出（本周新伤的由 since 守卫跳过，下场周才开始倒数）。
+  // 放在 recoverAll 之后：养伤期间体能冻结，复出瞬间拿 return_stamina 而不是 +14。
+  const returned = tickInjuries(save.club, cfg, { week: save.season.week });
+  // 伤病是 lineup 变脏的第六处出口（前五处是卖/签/退役/到期/破产）：新伤员必须从
+  // 存档阵容里剔出去、被顶上的替补必须落盘。「算的时候 startersOf 自愈」不等于
+  // 「存的是干净的」—— touchLineup 的既有原则在这里同样成立。
+  touchLineup(save);
 
   const wage = payWages(save, cfg);
   const mine = out.find((m) => m.homeId === MY_ID || m.awayId === MY_ID);
@@ -183,6 +200,10 @@ export function playWeek(save, cfg, opts = {}) {
       cfg?.contract?.negotiation?.cooldown_weeks ?? 1);
   }
   pushLog(save, `第 ${save.season.week} 周打完：赞助 +${inc.sponsor} 万${inc.ticket ? `、门票 +${inc.ticket} 万（上座 ${inc.attendance} 万）` : "（客场无票房）"}、分成 +${inc.broadcast} 万、工资 -${wage} 万。`);
+  // 伤病记事：让玩家看见「深度是保险」的代价与回报（规格 2.2/2.3）
+  for (const e of newlyInjured) pushLog(save, `${e.player.name} 在赛后受伤，将缺席 ${e.weeks} 周（工资照付）。`);
+  for (const e of worsened) pushLog(save, `${e.player.name} 带伤出战，伤情恶化：再多缺 ${e.add} 周（剩 ${injuryWeeksLeft(e.player)} 周）。`);
+  for (const e of returned) pushLog(save, `${e.player.name} 伤愈复出，体能 ${e.player.stamina} 起步 —— 养伤丢了比赛节奏，上不上他是个新决定。`);
   return { ok: true, results: out, week: save.season.week, wage, income: inc, mine, isWin, isHome, deterministic: pass.deterministic };
 }
 
@@ -205,11 +226,14 @@ function applyFatigue(club, m, cfg) {
   }
 }
 
-/** 每周自然恢复：全员。这是基线，让常规周收支平衡。 */
+/** 每周自然恢复：全员（伤员除外 —— 养伤就是养伤，体能冻结，规格 2.2）。 */
 function recoverAll(club, cfg) {
   const p = cfg?.player_model || {};
   const rec = p.stamina_natural_recovery ?? 14;
-  for (const pl of club.players) pl.stamina = Math.min(100, pl.stamina + rec);
+  for (const pl of club.players) {
+    if (isInjured(pl)) continue;
+    pl.stamina = Math.min(100, pl.stamina + rec);
+  }
 }
 
 /** 我的联赛当前积分表（用已存的结果 + 现算的对手结果拼出来） */
@@ -492,6 +516,7 @@ export function setPlan(save, cfg, kind) {
     const nx = derive(save.seed, "train", save.season.year, save.season.week);
     for (const pl of save.club.players) {
       if (!starterIds.has(pl.id)) continue;   // 替补不涨主力属性
+      if (isInjured(pl)) continue;            // 伤员不练：体能冻结，也不在养伤期偷涨属性（规格 2.2）
       pl.stamina = Math.max(p.min_stamina ?? 20, pl.stamina - (p.stamina_train_loss ?? 6));
 
       // 成长按年龄分层。上一版不分年龄，于是一季 +8 点（一个级别的带差只有 7 点），
@@ -507,8 +532,11 @@ export function setPlan(save, cfg, kind) {
     }
     pushLog(save, "本周加强训练：年轻主力涨属性，老将反而透支（到潜力上限为止）。");
   } else if (kind === "rest") {
-    for (const pl of save.club.players) pl.stamina = Math.min(100, pl.stamina + (p.stamina_rest_gain ?? 20));
-    pushLog(save, "本周休整：全员体能额外回血。");
+    for (const pl of save.club.players) {
+      if (isInjured(pl)) continue;            // 伤员不歇：体能冻结，复出时拿 return_stamina
+      pl.stamina = Math.min(100, pl.stamina + (p.stamina_rest_gain ?? 20));
+    }
+    pushLog(save, "本周休整：全员体能额外回血（伤员除外，他们冻结到复出）。");
   } else if (kind === "scout") {
     save.scout = scoutRookie(save.seed, save.season.week, save.club.tier);
     pushLog(save, `球探发掘了一名新秀：${save.scout.name}（评分 ${save.scout.skill}、潜力 ${save.scout.potential}）。`);

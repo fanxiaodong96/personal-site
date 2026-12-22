@@ -13,6 +13,8 @@
  *   - 一切选择必须确定性：排序带 id 兜底，否则重算会得到不同首发、存档作废
  */
 
+import { isInjured, injuryWeeksLeft } from "./injury.js";
+
 export const POSITIONS = ["PG", "SG", "SF", "PF", "C"];
 export const STARTERS = 5;
 
@@ -47,7 +49,9 @@ function bySkillDesc(a, b) {
  * 于是「阵容深度」和「位置齐全」成为两种不同的资产。
  */
 export function autoLineup(club) {
-  const pool = club.players.slice().sort(bySkillDesc);
+  // 伤员不进池子 —— 这是「深度有回报」的机制起点（docs/DESIGN-injury.md 1.3）：
+  // 没有伤病时替补是纯成本，有伤病时替补是保险。
+  const pool = club.players.filter((p) => !isInjured(p)).sort(bySkillDesc);
   const taken = new Set();
   const lineup = [];
 
@@ -65,6 +69,19 @@ export function autoLineup(club) {
     taken.add(p.id);
   }
 
+  // 第三轮（防死局，规格 2.3）：健康球员不足 5 人时按伤情最轻顶上，
+  // 保证「任何情况下赛季不卡死」—— ⑤ 裁决时确立的不变量。
+  // 带伤出战的恶化在 game.js 里掷，不在这儿（lineup 是纯函数）。
+  if (lineup.length < STARTERS) {
+    const hurt = club.players
+      .filter((p) => isInjured(p) && !taken.has(p.id))
+      .sort((a, b) => injuryWeeksLeft(a) - injuryWeeksLeft(b) || b.skill - a.skill);
+    for (const p of hurt) {
+      if (lineup.length >= STARTERS) break;
+      lineup.push(p.id); taken.add(p.id);
+    }
+  }
+
   return lineup;
 }
 
@@ -75,11 +92,13 @@ export function autoLineup(club) {
  * 而 lineup 失效不该让比赛算不出来 —— 那会让整个赛季卡住。
  */
 export function normalizeLineup(club, ids) {
-  const valid = new Set(club.players.map((p) => p.id));
+  const byId = new Map(club.players.map((p) => [p.id, p]));
+  const valid = new Set(byId.keys());
   const seen = new Set();
   const out = [];
   for (const id of ids || []) {
-    if (valid.has(id) && !seen.has(id)) { out.push(id); seen.add(id); }
+    // 伤员从玩家提交的阵容里剔除（主动换人不能选伤员；被顶上来走 autoLineup 第三轮）
+    if (valid.has(id) && !seen.has(id) && !isInjured(byId.get(id))) { out.push(id); seen.add(id); }
   }
   if (out.length < STARTERS) {
     for (const id of autoLineup(club)) {
@@ -150,16 +169,23 @@ export function lineupReport(club, ids) {
  */
 export function validateLineup(club, ids) {
   const errors = [];
-  const valid = new Set(club.players.map((p) => p.id));
+  const byId = new Map(club.players.map((p) => [p.id, p]));
+  const valid = new Set(byId.keys());
   const seen = new Set();
   for (const id of ids || []) {
     if (!valid.has(id)) { errors.push("阵容里有不属于本队的球员"); continue; }
     if (seen.has(id)) errors.push("同一名球员被放了两次");
     seen.add(id);
+    const p = byId.get(id);
+    if (isInjured(p)) errors.push(`${p.name} 正在养伤（缺 ${injuryWeeksLeft(p)} 周），不能进首发`);
   }
   const n = (ids || []).length;
   if (n !== STARTERS) errors.push(`首发必须正好 ${STARTERS} 人（当前 ${n} 人）`);
-  if (club.players.length < STARTERS) errors.push(`一线队不足 ${STARTERS} 人，先去市场或等球探`);
+  if (club.players.length < STARTERS) {
+    errors.push(`一线队不足 ${STARTERS} 人，先去市场或等球探`);   // 真员额不足：与伤病无关的死局，指路收购
+  } else if (club.players.filter((p) => !isInjured(p)).length < STARTERS) {
+    errors.push(`健康的一线队不足 ${STARTERS} 人 —— 伤员会被自动顶上（带伤出战可能恶化）`);
+  }
   return { ok: errors.length === 0, errors };
 }
 
@@ -169,6 +195,7 @@ export function validateLineup(club, ids) {
  */
 export function candidatesFor(club, slot) {
   return club.players
+    .filter((p) => !isInjured(p))   // 伤员不进选人列表（UI 自然继承）
     .slice()
     .sort((a, b) => fitOf(b.pos, slot) - fitOf(a.pos, slot) || b.skill - a.skill)
     .map((p) => ({ ...p, fit: fitOf(p.pos, slot) }));

@@ -708,5 +708,91 @@ console.log("\n【球迷地板】applyFansChange 与数值表");
     `${(gsrc.match(/applyFansChange\(/g) || []).length} 处`);
 }
 
+/* ---------------- 13. 伤病（docs/DESIGN-injury.md 定稿的回归防线） ---------------- */
+console.log("\n【伤病】触发、缺席、复出、防死局");
+{
+  const IJ = await import("../game/play/engine/injury.js");
+  const ik = CFG.injury;
+
+  // ① 阈值边界：st=40 永不触发，st=39 在触发域内（概率 >0）
+  check("阈值处不触发：st=40 → p=0", IJ.rollInjuries(
+    { players: [{ id: "a", stamina: 40 }] }, CFG,
+    { seed: "BND", year: 1, week: 1, starterIds: new Set(["a"]) }).length === 0);
+  check("阈值下可触发：st=20 大量抽样必有伤", (() => {
+    const n = 2000, ps = Array.from({ length: n }, (_, i) => ({ id: "p" + i, stamina: 20 }));
+    const ev = IJ.rollInjuries({ players: ps }, CFG, { seed: "MONO", year: 1, week: 1, starterIds: new Set(ps.map(p => p.id)) });
+    return ev.length > 0;
+  })());
+
+  // ② 概率单调与封顶：st=20 的频率 ≈ 2×p_base，st=39 ≈ p_base×1.05
+  const rate = (st) => {
+    const n = 4000, ps = Array.from({ length: n }, (_, i) => ({ id: `x${st}-${i}`, stamina: st }));
+    return IJ.rollInjuries({ players: ps }, CFG, { seed: "RATE", year: 1, week: 1, starterIds: new Set(ps.map(p => p.id)) }).length / n;
+  };
+  const r20 = rate(20), r39 = rate(39);
+  check(`概率单调：st=20 (${(r20 * 100).toFixed(1)}%) > st=39 (${(r39 * 100).toFixed(1)}%)`, r20 > r39);
+  check(`地板处封顶≈ 2×p_base = ${(ik.p_base * ik.p_cap_mult * 100).toFixed(1)}%（实测 ${(r20 * 100).toFixed(1)}%）`,
+    Math.abs(r20 - ik.p_base * ik.p_cap_mult) < 0.012);
+
+  // ③ 缺席周数在 [2,5]；确定性：同 (seed,年,周,人) 重放同结果
+  const wk = new Set();
+  const ps3 = Array.from({ length: 800 }, (_, i) => ({ id: `w${i}`, stamina: 22 }));
+  const ev3 = IJ.rollInjuries({ players: ps3 }, CFG, { seed: "WEEKS", year: 1, week: 1, starterIds: new Set(ps3.map(p => p.id)) });
+  ev3.forEach(e => wk.add(e.weeks));
+  check("缺席周数全部落在 [2,5]", [...wk].every(w => w >= 2 && w <= 5), [...wk].join(","));
+  const cl1 = { players: [{ id: "d1", stamina: 25 }] }, cl2 = { players: [{ id: "d1", stamina: 25 }] };
+  const e1 = IJ.rollInjuries(cl1, CFG, { seed: "DET", year: 2, week: 7, starterIds: new Set(["d1"]) });
+  const e2 = IJ.rollInjuries(cl2, CFG, { seed: "DET", year: 2, week: 7, starterIds: new Set(["d1"]) });
+  check("确定性重放：同输入同事件（审计模式的命门）", e1.length === e2.length && e1.every((e, i) => e.weeks === e2[i].weeks));
+
+  // ④ tick：本周新伤不倒数（since 守卫），次周开始倒数；归零复出体能 = return_stamina
+  const c4 = { players: [{ id: "t1", stamina: 30 }] };
+  IJ.rollInjuries(c4, CFG, { seed: "TICK", year: 1, week: 5, starterIds: new Set(["t1"]) });
+  if (!c4.players[0].injury) { /* 本 seed 未命中，直接造一个 */ c4.players[0].injury = { weeksLeft: 2, since: 5 }; }
+  IJ.tickInjuries(c4, CFG, { week: 5 });
+  check("本周新伤不倒数（缺席 2 周就是错过接下来两周）", c4.players[0].injury.weeksLeft === 2);
+  IJ.tickInjuries(c4, CFG, { week: 6 });
+  check("次周倒到 1", c4.players[0].injury.weeksLeft === 1);
+  IJ.tickInjuries(c4, CFG, { week: 7 });
+  check("归零复出：injury 清除、体能 = return_stamina " + ik.return_stamina,
+    !c4.players[0].injury && c4.players[0].stamina === ik.return_stamina, `${c4.players[0].stamina}`);
+
+  // ⑤ 带伤出战恶化：频率 ≈ 35%，增量落在 [1,2]
+  const ps5 = Array.from({ length: 4000 }, (_, i) => ({ id: `f${i}`, stamina: 40, injury: { weeksLeft: 3, since: 0 } }));
+  const ev5 = IJ.forcedPlayWorsen({ players: ps5 }, CFG, { seed: "WRSN", year: 1, week: 3, starterIds: new Set(ps5.map(p => p.id)) });
+  check(`恶化频率≈ ${ik.forced_play_prob * 100}%（实测 ${(ev5.length / 4000 * 100).toFixed(1)}%）`,
+    Math.abs(ev5.length / 4000 - ik.forced_play_prob) < 0.025);
+  check("恶化增量落在 [1,2]", ev5.every(e => e.add >= 1 && e.add <= 2));
+
+  // ⑥ lineup 伤员剔除 + 防死局第三轮（健康<5 时按伤情最轻顶上）
+  const L2 = await import("../game/play/engine/lineup.js");
+  const mk = (n, injIdx) => ({ players: ["PG", "SG", "SF", "PF", "C", "PG", "SG"].slice(0, n).map((pos, i) => ({
+    id: `q${i}`, pos, skill: 70 - i * 3, stamina: 80,
+    ...(injIdx.includes(i) ? { injury: { weeksLeft: injIdx.indexOf(i) + 2, since: 0 } } : {}),
+  })) });
+  const c6 = mk(7, [5, 6]);   // 后两人受伤
+  const al6 = L2.autoLineup(c6);
+  check("autoLineup 剔除伤员", al6.length === 5 && !al6.includes("q5") && !al6.includes("q6"), al6.join(","));
+  check("candidatesFor 不含伤员", L2.candidatesFor(c6, "PG").every(p => p.id !== "q5"));
+  const v6 = L2.validateLineup(c6, ["q0", "q1", "q2", "q3", "q5"]);
+  check("validateLineup 拒绝伤员进首发", !v6.ok && v6.errors.some(e => /养伤/.test(e)), v6.errors.join("|"));
+  check("伤员致健康<5 时，报错区分于真员额不足（前者指自动顶上，后者指市场）", (() => {
+    const hurt5 = { players: ["PG", "SG", "SF", "PF", "C"].map((pos, i) => ({
+      id: `h${i}`, pos, skill: 60, stamina: 80,
+      ...(i < 2 ? { injury: { weeksLeft: 2, since: 0 } } : {}),
+    })) };
+    const rh = L2.validateLineup(hurt5, hurt5.players.map(p => p.id));
+    const tiny5 = { players: hurt5.players.slice(2) };   // 3 人健康，真员额不足
+    const rt = L2.validateLineup(tiny5, tiny5.players.map(p => p.id));
+    return rh.errors.some(e => /自动顶上/.test(e)) && !rh.errors.some(e => /先去市场/.test(e))
+        && rt.errors.some(e => /先去市场或等球探/.test(e));
+  })());
+  const c7 = mk(7, [0, 1, 2, 3, 4]);   // 健康只剩 q5、q6 两人；伤员周数 q0=2 q1=3 q2=4 q3=5 q4=6
+  const al7 = L2.autoLineup(c7);
+  check("健康<5 时伤员被顶上（永远能排阵，⑤ 的不变量）", al7.length === 5, al7.join(","));
+  check("顶上顺序：伤情最轻优先（q0/q1/q2 在内，最重的 q4 不在）",
+    al7.includes("q0") && al7.includes("q1") && al7.includes("q2") && !al7.includes("q4"), al7.join(","));
+}
+
 console.log(`\n${fail === 0 ? "✅ 全部通过" : "⛔ 有失败"}：${pass} 通过 / ${fail} 失败`);
 process.exit(fail === 0 ? 0 : 1);

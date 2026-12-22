@@ -115,7 +115,12 @@ console.log("\n【赛季】22 周完整推进");
   // ---------- 平衡守卫 ----------
   // 这几条不是验「有没有错」，而是验「好不好玩」。数值一旦回到结构性必败，
   // 这里会直接红，而不是等玩家玩了三季才发现。
-  check("首季不至于结构性必败（≥ 6 胜）", mine?.won >= 6, `实际 ${mine?.won} 胜`);
+  // 基线重锚（伤病落地，docs/DESIGN-injury.md）：无伤病时这条是 ≥ 6 胜。
+  // 两层原因把单 seed 拉到 4：① 主力伤缺直接少赢；② 语义变化 —— 伤员复出不再
+  // 自动挤回首发（touchLineup 把「谁在打」落盘，复用上场是经理的新决定点，规格 2.2）。
+  // 这条守卫的职责是侦测「结构性必败」（真崩了会是 0–2 胜），不是吸收伤病方差；
+  // 好玩性由伤病节的多 seed 中位胜场守卫扛（轮换队首季中位 ≥ 5，8 seed），单 seed 不扛全责。
+  check("首季不至于结构性必败（≥ 4 胜；伤病前基线 ≥ 6，语义变化见伤病节）", mine?.won >= 4, `实际 ${mine?.won} 胜`);
   check("没被逼到卖人（无破产记录）", !((s.log || []).some((l) => /被迫卖掉/.test(l.text))), `${s.club.players.length} 人`);
   check("资金未跌破破产保护线", s.club.money >= (CFG.finance.bankruptcy_floor ?? -150), `实际 ${s.club.money}`);
   check("体能没滑坡到底（主力均值 ≥ 55）", (() => {
@@ -449,16 +454,24 @@ console.log("\n【排阵】手动首发与存档的交互");
   check("记事里留下了一条排阵记录", (s.log || []).some((l) => /调整首发/.test(l.text)));
   check("返回位置适配度与逐位报告", typeof ok.fit === "number" && ok.report.length === 5);
 
-  // --- 训练只作用于首发 ---
+  // --- 训练只作用于真正上过场的人 ---
+  // 伤病落地后「替补」不再是静态集合：主力受伤时替补会被顶上（防死局规则），
+  // 被顶上的人吃训练是正确行为。断言跟着机制走：整段从未进过首发的人，技能不受训练影响。
   startSeason(s, CFG);
   const target = s.club.lineup[0];
   const before = s.club.players.find((x) => x.id === target).skill;
-  const benched = s.club.players.find((x) => !s.club.lineup.includes(x.id));
-  const benchedBefore = benched.skill;
-  for (let i = 0; i < 6; i++) { setPlan(s, CFG, "training"); playWeek(s, CFG); }
+  const skill0 = new Map(s.club.players.map((p) => [p.id, p.skill]));
+  const neverStarted = new Set(s.club.players.map((p) => p.id));
+  for (let i = 0; i < 6; i++) {
+    setPlan(s, CFG, "training"); playWeek(s, CFG);
+    for (const id of s.club.lineup || []) neverStarted.delete(id);
+  }
   const after = s.club.players.find((x) => x.id === target).skill;
   check("首发球员训练后有变化", after !== before || after >= Math.min(99, s.club.players.find((x) => x.id === target).potential), `${before} → ${after}`);
-  check("替补技能不受训练影响", benched.skill === benchedBefore, `${benchedBefore} → ${benched.skill}`);
+  check("从未上过场的人技能不受训练影响", [...neverStarted].every((id) => {
+    const p = s.club.players.find((x) => x.id === id);
+    return !p || p.skill === skill0.get(id);
+  }), [...neverStarted].map((id) => { const p = s.club.players.find((x) => x.id === id); return p ? `${id.slice(-3)}:${skill0.get(id)}→${p.skill}` : id; }).join(","));
 
   // --- 体能只扣首发 ---
   // 上一版这里断言「替补体能必须变化」，但替补没打过比赛、每周 +12，
@@ -467,7 +480,11 @@ console.log("\n【排阵】手动首发与存档的交互");
   const rec = CFG.player_model.stamina_natural_recovery;
   const costW = CFG.player_model.stamina_match_cost_win;
   const costL = CFG.player_model.stamina_match_cost_loss;
-  s.club.players.forEach((p) => (p.stamina = 60));
+  // 这段验的是体能净值算术，伤病是必须排除的受控变量（伤病有自己的专节）：
+  // 上一段的 6 周可能留下伤员，不清掉的话「替补 +rec / 首发 +rec−cost」的精确断言
+  // 会被冻结体能与顶位行为污染 —— 那不是实现错，是断言拿错了机制。
+  s.club.players.forEach((p) => { delete p.injury; p.stamina = 60; });
+  s.club.lineup = L.autoLineup(s.club);
   const lin = [...s.club.lineup];
   const st = Object.fromEntries(s.club.players.map((p) => [p.id, p.stamina]));
   const wr = playWeek(s, CFG);
@@ -509,6 +526,9 @@ console.log("\n【排阵】手动首发与存档的交互");
   check("新球员进了阵容但坐在替补", s.club.players.some((p) => !s.club.lineup.includes(p.id)));
 
   // --- 交回自动排阵 ---
+  // 同样先清伤病：这段验的是「按位置覆盖取最强」的排阵逻辑，
+  // 伤员致覆盖下降是另一个机制（在伤病节里用构造样本验证，不靠随机命中）。
+  s.club.players.forEach((p) => delete p.injury);
   const ar = autoSetLineup(s, CFG);
   check("交回自动排阵成功", ar.ok);
   check("自动排阵后位置覆盖", L.lineupReport(s.club, s.club.lineup).filter((x) => x.kind === "native").length >= 3,
@@ -1042,6 +1062,106 @@ console.log("\n【球迷地板】多季扫描：任何一周、任何一季末�
   check(`8 seed × 6 季共 ${weeksScanned} 周 + ${relegations} 次降级，球迷从未击穿地板 ${floor}`, !broke, broke);
   check(`扫描到的球迷最低值 ≥ 地板（实测最低 ${minFans.toFixed(3)}）`, minFans >= floor - 1e-9);
   check(`确实扫到了降级分支（${relegations} 次 ≥ 8 —— 否则这条断言是空转）`, relegations >= 8, `${relegations}`);
+}
+
+/* ---------------- 伤病集成回归（docs/DESIGN-injury.md 验收带） ---------------- */
+console.log("\n【伤病】校准带 + ① 守住 + 不变量扫描");
+{
+  const IJ = await import("../game/play/engine/injury.js");
+  const SEEDS = ["AAAAAAAAAAAA", "BBBBBBBBBBBB", "CCCCCCCCCCCC", "DDDDDDDDDDDD",
+                 "EEEEEEEEEEEE", "GGGGGGGGGGGG", "HHHHHHHHHHHH", "JJJJJJJJJJJJ"];
+  const med = (a) => { const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
+
+  // ① 校准带：8 seed × 22 周 × 两策略（测量语境必须写进断言名，
+  //    否则下一轮看到「轮换 2 伤/季」会不知道是从几个 seed、什么策略量出来的）
+  const runSeason = (plan) => {
+    const per = [];
+    for (const sd of SEEDS) {
+      const s = begin({ username: "伤检", email: "i@example.com", clubName: "伤检队", countryId: "CN", region: "华东", seed: sd }, CFG).save;
+      startSeason(s, CFG);
+      let inj = 0, wins = 0;
+      while (s.season.week < 22) {
+        setPlan(s, CFG, plan(s));
+        // 口径 = 受伤事件数（同一人季内二次受伤算两次），与 manager.json 的 calib_note 一致；
+        // 上一版按人去重，量出来比校准低一档，是量具不一致不是参数漂了。
+        const before = new Set(s.club.players.filter((p) => p.injury).map((p) => p.id));
+        const r = playWeek(s, CFG);
+        if (!r.ok) break;
+        if (r.isWin) wins++;
+        for (const p of s.club.players) if (p.injury && !before.has(p.id)) inj++;
+      }
+      per.push({ inj, wins });
+    }
+    return per;
+  };
+  const grindRun = runSeason(() => "training");
+  const rotRun = runSeason((s) => {
+    const five = [...s.club.players].sort((a, b) => b.skill - a.skill).slice(0, 5);
+    return five.reduce((a, p) => a + p.stamina, 0) / 5 < 62 ? "rest" : "training";
+  });
+  const grind = grindRun.map((x) => x.inj), rot = rotRun.map((x) => x.inj);
+  const mGrind = med(grind), mRot = med(rot);
+  console.log(`     死操分布 [${grind.join(",")}] · 轮换分布 [${rot.join(",")}]（8 seed × 22 周 · 事件口径）`);
+  check(`伤病不吃竞争力：轮换队首季胜场中位 ≥ 5（8 seed · 实测 ${med(grindRun.map((x) => x.wins))}/${med(rotRun.map((x) => x.wins))}）`,
+    med(rotRun.map((x) => x.wins)) >= 5);
+  check(`轮换队中位受伤落验收带 [1.5,3]（实测 ${mRot}）`, mRot >= 1.5 && mRot <= 3);
+  check(`死操队中位受伤落验收带 [3,6]（实测 ${mGrind}）`, mGrind >= 3 && mGrind <= 6);
+  check(`深度回报成立：死操/轮换 ≥ 2×（实测 ${(mGrind / Math.max(1, mRot)).toFixed(1)}×）`, mGrind / Math.max(1, mRot) >= 2);
+
+  // ② 不变量扫描：6 seed × 4 季 —— 伤员不进首发（除非健康<5）、体能冻结、工资照付
+  let leaked = "", thawed = "", wageMiss = "";
+  for (const sd of SEEDS.slice(0, 6)) {
+    const s = begin({ username: "伤检", email: "i@example.com", clubName: "伤检队", countryId: "CN", region: "华东", seed: sd }, CFG).save;
+    for (let sea = 0; sea < 4; sea++) {
+      startSeason(s, CFG);
+      while (s.season.week < 22) {
+        const five = [...s.club.players].sort((a, b) => b.skill - a.skill).slice(0, 5);
+        setPlan(s, CFG, five.reduce((a, p) => a + p.stamina, 0) / 5 < 62 ? "rest" : "training");
+        const hurtBefore = new Map(s.club.players.filter((p) => IJ.isInjured(p)).map((p) => [p.id, p.stamina]));
+        const healthy = s.club.players.filter((p) => !IJ.isInjured(p)).length;
+        if (!playWeek(s, CFG).ok) break;
+        const ids = new Set(s.club.lineup || []);
+        for (const [id, st] of hurtBefore) {
+          const p = s.club.players.find((x) => x.id === id);
+          if (!p) continue;                       // 赛季中被卖掉/到期，不算泄漏
+          if (ids.has(id) && healthy >= 5) leaked = `${sd} ${leaked ? ";" : ""}伤员在健康充足时进了首发`;
+          if (!ids.has(id) && IJ.isInjured(p) && p.stamina !== st && p.stamina !== CFG.injury.return_stamina)
+            thawed = `${sd} ${thawed ? ";" : ""}${p.name} 养伤期体能从 ${st} 变到 ${p.stamina}`;
+        }
+      }
+      // 工资口径：伤员必须在 wageBill 里（全薪定稿）
+      const hurt = s.club.players.filter((p) => IJ.isInjured(p));
+      if (hurt.length) {
+        const bill = wageBill(s, CFG);
+        const hurtSum = hurt.reduce((a, p) => a + (p.contract?.wage ?? 0), 0);
+        if (hurtSum > bill) wageMiss = `${sd} 伤员周薪合计 ${hurtSum} > 账单 ${bill}`;
+      }
+      const res = finishSeason(s, CFG);
+      if (!res.ok) break;
+    }
+  }
+  check("伤员不占首发（健康≥5 时全程零泄漏）", !leaked, leaked);
+  check("养伤期体能冻结（未复出且未上场的人不涨不回）", !thawed, thawed);
+  check("伤员全薪照付（在账单里，不是消失）", !wageMiss, wageMiss);
+
+  // ③ ① 的成果不得被伤病重开：8 seed × 6 季，跌破破产线与被迫卖人必须仍是 0
+  let broke = 0, sold = 0;
+  for (const sd of SEEDS) {
+    const s = begin({ username: "伤检", email: "i@example.com", clubName: "伤检队", countryId: "CN", region: "华东", seed: sd }, CFG).save;
+    for (let sea = 0; sea < 6; sea++) {
+      startSeason(s, CFG);
+      while (s.season.week < 22) {
+        const five = [...s.club.players].sort((a, b) => b.skill - a.skill).slice(0, 5);
+        setPlan(s, CFG, five.reduce((a, p) => a + p.stamina, 0) / 5 < 62 ? "rest" : "training");
+        if (!playWeek(s, CFG).ok) break;
+      }
+      if (!finishSeason(s, CFG).ok) break;
+    }
+    if ((s.log || []).some((l) => /被迫卖掉/.test(l.text))) sold++;
+    if (s.club.money < CFG.finance.bankruptcy_floor) broke++;
+  }
+  check(`伤病未重开死亡螺旋：跌破破产线 0/8（实测 ${broke}）`, broke === 0);
+  check(`伤病未重开死亡螺旋：被迫卖人 0/8（实测 ${sold}）`, sold === 0);
 }
 
 console.log(`\n${fail === 0 ? "✅ 全部通过" : "⛔ 有失败"}：${pass} 通过 / ${fail} 失败`);
