@@ -44,7 +44,7 @@ bucket_name = "fanxiaodong-post-media"
 # 作业状态放 KV。
 [[kv_namespaces]]
 binding = "JOBS_KV"
-id = ""                        # 建好 namespace 后把 id 填这里；id 不是密钥，可以提交
+id = "93f89caffd134897becee13af2e5dff0"   # 2026-12-29 由 wrangler kv namespace create 生成（id 不是密钥，可提交）
 
 [observability]
 enabled = true                 # 日志里不打印音频内容与密钥

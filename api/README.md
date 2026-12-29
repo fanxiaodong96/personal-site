@@ -317,7 +317,15 @@ GET /media/<slug>/<file>
    （老规矩：灰云的请求绕过 Cloudflare，Worker 根本不会被触发；
    注意与站点 @/www 的**灰云**要求相反，这是逐记录的属性不是逐域名的）
 6. `cd api && wrangler deploy`
-7. 验证（全绿才算部署完成）：
+7. ⚠️ 两个 wrangler 4.x 的静默陷阱（2026-12-29 部署时实测踩中）：
+   - **所有 kv / r2 数据命令默认操作本地模拟层，必须加 `--remote`**。
+     `wrangler r2 object delete` 不加 --remote 会对着 miniflare 本地状态报
+     "Delete complete."（真桶纹丝不动）；`kv key delete` 同理。回执成功 ≠ 远端生效，
+     **删完必须回查**（get 应 does not exist / Worker 路由应 404）
+   - **`.gitignore` 不支持行尾注释**：写成 `pattern  # 注释` 时整行被当作模式、
+     规则静默失效。密钥文件的忽略行必须让注释独立成行（本次差点把真令牌推进公开仓库）
+
+8. 验证（全绿才算部署完成）：
    - `curl https://api.fanxiaodong.org/health` → 200 且回显 provider
    - `curl https://api.fanxiaodong.org/posts` → 200 `{"posts":[]}`（刚部署完是空列表，不是 404）
    - 不带令牌 `POST /posts` → **401**（这一条是验鉴权真的在生效，比前两条更要紧）

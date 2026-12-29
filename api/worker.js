@@ -716,19 +716,73 @@ async function servePost(slug, env, cors) {
   });
 }
 
+/**
+ * HTTP Range 头 → R2 的 {offset, length} 选项。
+ * R2GetOptions.range 要的是对象，不是头字符串——上一版直接透传字符串，
+ * 带 Range 的请求在 R2 层炸成 500（部署验证时抓到，视频拖动进度条依赖这里）。
+ * 后缀形式（bytes=-N，取末尾 N 字节）R2 不支持范围表达，返回 null 降级为全文 200——
+ * 视频拖动只用开放式与闭合区间，这个降级不伤主场景。
+ */
+export function parseHttpRange(header) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(header || "").trim());
+  if (!m) return null;
+  const [, s, e] = m;
+  if (s === "" && e === "") return null;
+  if (s !== "" && e !== "") return { offset: Number(s), length: Number(e) - Number(s) + 1 };
+  if (s !== "") return { offset: Number(s) };   // 开放式：从 s 到结尾
+  return null;                                   // bytes=-N 后缀形式，降级全文
+}
+
 async function serveMedia(pathname, request, env, cors) {
   const k = mediaKeyOk(pathname);
   if (!k) return json({ error: { code: "not_found", message: "没有这个文件", retryable: false } }, 404, cors);
-  const obj = await env.POST_MEDIA.get(k.key, { range: request.headers.get("Range") || undefined });
+  const range = parseHttpRange(request.headers.get("Range"));
+  let obj = null;
+  if (range) {
+    try {
+      obj = await env.POST_MEDIA.get(k.key, { range });
+    } catch (e) {
+      // R2 对越界切片亲口报 "The requested range is not satisfiable (10039)" ——
+      // 这就是 416 语义，按错误签名精准分流，不靠 size 比较。
+      // 上一版在 catch 里再发一次 onlySuffix 读去拿 size，那一步自身失败，
+      // 把明确的 416 拖成了外层 500（部署验证实测两轮才定位）。
+      // Content-Range: bytes */total 是 SHOULD 非 MUST，拿不到 size 也得先把 416 给了。
+      if (/not satisfiable|10039/.test(String(e && e.message))) {
+        let total = "";
+        try {
+          const head = await env.POST_MEDIA.get(k.key, { onlySuffix: 1 });
+          if (head && head.size !== undefined) total = String(head.size);
+        } catch (e2) { /* size 拿不到就不带 Content-Range，416 本身照给 */ }
+        const headers = { ...cors };
+        if (total) headers["Content-Range"] = `bytes */${total}`;
+        return new Response(null, { status: 416, headers });
+      }
+      throw e;   // 其它异常照抛外层
+    }
+  } else {
+    obj = await env.POST_MEDIA.get(k.key);
+  }
   if (!obj) return json({ error: { code: "not_found", message: "文件不存在", retryable: false } }, 404, cors);
   const headers = {
     "Content-Type": obj.httpMetadata?.contentType || "application/octet-stream",
-    // 不可变键（slug 唯一 + 文件名定死）→ 一年强缓存；视频拖动靠 Range，下面透传
+    // 不可变键（slug 唯一 + 文件名定死）→ 一年强缓存
     "Cache-Control": "public, max-age=31536000, immutable",
     "Accept-Ranges": "bytes",
     ...cors,
   };
-  if (obj.range) headers["Content-Range"] = obj.range;
+  // 状态与 Content-Range 全部自己算，不依赖 obj.range 的返回形状——
+  // 上一版无 Range 请求也回了 206，就是因为信了它的 truthiness。
+  if (range && obj.size !== undefined) {
+    const end = range.length !== undefined
+      ? Math.min(range.offset + range.length - 1, obj.size - 1)
+      : obj.size - 1;
+    if (range.offset >= obj.size) {
+      return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${obj.size}`, ...cors } });
+    }
+    headers["Content-Range"] = `bytes ${range.offset}-${end}/${obj.size}`;
+    headers["Content-Length"] = String(end - range.offset + 1);
+    return new Response(obj.body, { status: 206, headers });
+  }
   if (obj.length !== undefined) headers["Content-Length"] = String(obj.length);
-  return new Response(obj.body, { status: obj.range ? 206 : 200, headers });
+  return new Response(obj.body, { status: 200, headers });
 }

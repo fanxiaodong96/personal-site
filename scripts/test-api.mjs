@@ -131,5 +131,19 @@ console.log("\n【MIME 白名单】与服务端 vars / compose 的 LIMITS 三方
     src.includes("10 * 1048576") && src.includes("100 * 1048576"));
 }
 
+console.log("\n【Range 解析】parseHttpRange（部署验证抓到的缺陷）");
+{
+  check("闭合区间 bytes=0-3 → offset 0 length 4",
+    JSON.stringify(W.parseHttpRange("bytes=0-3")) === JSON.stringify({ offset: 0, length: 4 }));
+  check("开放式 bytes=100- → 只有 offset",
+    JSON.stringify(W.parseHttpRange("bytes=100-")) === JSON.stringify({ offset: 100 }));
+  check("无头 / 空串 / 畸形 → null（降级全文 200）",
+    W.parseHttpRange(null) === null && W.parseHttpRange("") === null && W.parseHttpRange("bytes=abc") === null);
+  check("后缀形式 bytes=-50 → null 降级（R2 不支持该表达，视频拖动不用它）",
+    W.parseHttpRange("bytes=-50") === null);
+  check("全零区间 bytes=0-0 → length 1",
+    W.parseHttpRange("bytes=0-0").length === 1);
+}
+
 console.log(`\n${fail === 0 ? "✅ 全部通过" : "⛔ 有失败"}：${pass} 通过 / ${fail} 失败`);
 process.exit(fail === 0 ? 0 : 1);
