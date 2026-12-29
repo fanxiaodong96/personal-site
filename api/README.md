@@ -301,10 +301,24 @@ GET /media/<slug>/<file>
 - 草稿只存文字（localStorage 配额装不下视频；硬塞的结果是配额写爆连文字一起丢）
 - 后端连不上：明说 + 存文字草稿 + 声明媒体只活本次会话。**永不假装发布成功**
 
-### 部署清单（发布这一路新增的部分）
+### 部署清单（整条后端一次走完，按顺序）
 
-1. `wrangler r2 bucket create fanxiaodong-post-media`
-2. `npx wrangler secret put PUBLISH_SECRET`（生成一串随机长字符自己存好）
-3. `wrangler.toml` 的 `[[r2_buckets]] POST_MEDIA` 与 `POST_*` vars 已就位
-4. Cloudflare DNS：`api.fanxiaodong.org` **橙云**（老规矩，灰云 Worker 收不到请求）
-5. `wrangler deploy`
+> 上一版这里只列了「发布这一路新增的部分」，漏了 KV namespace —— 而 `wrangler.toml`
+> 里 `JOBS_KV.id` 现在是空字符串，照旧清单走到 deploy 会直接失败。改成完整有序的一份。
+
+0. `wrangler login`（OAuth 浏览器授权。本机走代理，需先 `export https_proxy=http://127.0.0.1:60744`，
+   wrangler 会自己识别并提示 "Proxy environment variables detected"）
+1. `wrangler kv namespace create JOBS_KV` → 把返回的 `id` 填进 `api/wrangler.toml` 的
+   `[[kv_namespaces]].id`（id 不是密钥，可以提交进公开仓库）
+2. `wrangler r2 bucket create english-practice-audio`（英语实践的录音）
+3. `wrangler r2 bucket create fanxiaodong-post-media`（发帖的图与视频，两桶分开是因为生命周期不同）
+4. `wrangler secret put PUBLISH_SECRET`（自己生成一串随机长字符并存好 —— 它不进仓库、不进对话记录）
+5. Cloudflare DNS：`api.fanxiaodong.org` 建记录并开**橙云 Proxied**
+   （老规矩：灰云的请求绕过 Cloudflare，Worker 根本不会被触发；
+   注意与站点 @/www 的**灰云**要求相反，这是逐记录的属性不是逐域名的）
+6. `cd api && wrangler deploy`
+7. 验证（全绿才算部署完成）：
+   - `curl https://api.fanxiaodong.org/health` → 200 且回显 provider
+   - `curl https://api.fanxiaodong.org/posts` → 200 `{"posts":[]}`（刚部署完是空列表，不是 404）
+   - 不带令牌 `POST /posts` → **401**（这一条是验鉴权真的在生效，比前两条更要紧）
+   - 用 compose 页发一条带图的真实帖子 → 打开返回的 `/p/<slug>` 看 og 与图片 → 发一条评论确认闭环
